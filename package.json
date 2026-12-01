@@ -1,0 +1,8 @@
+{
+  "name": "ses-odasi",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Arkadaşlar için davet bağlantılı sesli oda uygulaması",
+  "scripts": { "start": "node server.js" },
+  "dependencies": { "ws": "^8.18.0" }
+}
