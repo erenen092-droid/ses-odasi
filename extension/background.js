@@ -1,5 +1,6 @@
 let ws = null;
 let reconnectTimer = null;
+let joinTimeout = null;
 let pingTimer = null;
 let currentConfig = { serverUrl: '', roomId: '', userName: '', active: false };
 
@@ -32,6 +33,13 @@ function updateBadge(status) {
   }
 }
 
+function clearJoinTimeout() {
+  if (joinTimeout) {
+    clearTimeout(joinTimeout);
+    joinTimeout = null;
+  }
+}
+
 function startKeepAlive() {
   stopKeepAlive();
   pingTimer = setInterval(() => {
@@ -60,6 +68,8 @@ function broadcastToTabs(payload) {
 
 function connectWs() {
   clearTimeout(reconnectTimer);
+  clearJoinTimeout();
+
   if (!currentConfig.active || !currentConfig.serverUrl || !currentConfig.roomId) {
     disconnectWs();
     return;
@@ -71,7 +81,7 @@ function connectWs() {
 
   const wsUrl = buildWsUrl(currentConfig.serverUrl);
   updateBadge('connecting');
-  chrome.storage.local.set({ connState: 'connecting' });
+  chrome.storage.local.set({ connState: 'connecting', lastError: '' });
 
   try {
     ws = new WebSocket(wsUrl);
@@ -80,13 +90,37 @@ function connectWs() {
     return;
   }
 
+  joinTimeout = setTimeout(() => {
+    if (ws && ws.readyState !== WebSocket.OPEN) {
+      try { ws.close(); } catch {}
+      ws = null;
+      if (currentConfig.active) {
+        chrome.storage.local.set({ connState: 'reconnecting', lastError: 'Sunucu yanıt vermedi, tekrar deneniyor…' });
+        scheduleReconnect();
+      }
+    }
+  }, 7000);
+
   ws.onopen = () => {
-    ws.send(JSON.stringify({
-      type: 'join',
-      room: currentConfig.roomId.toLowerCase(),
-      name: currentConfig.userName || 'Misafir',
-      isExtension: true
-    }));
+    try {
+      ws.send(JSON.stringify({
+        type: 'join',
+        room: currentConfig.roomId.toLowerCase(),
+        name: currentConfig.userName || 'Misafir',
+        isExtension: true
+      }));
+    } catch {
+      try { ws.close(); } catch {}
+    }
+
+    clearJoinTimeout();
+    joinTimeout = setTimeout(() => {
+      chrome.storage.local.get(['connState'], d => {
+        if (d.connState === 'connecting' || d.connState === 'reconnecting') {
+          try { ws?.close(); } catch {}
+        }
+      });
+    }, 6000);
   };
 
   ws.onmessage = event => {
@@ -94,13 +128,15 @@ function connectWs() {
     try { msg = JSON.parse(event.data); } catch { return; }
 
     if (msg.type === 'joined') {
+      clearJoinTimeout();
       updateBadge('connected');
       chrome.storage.local.set({ connState: 'connected', lastError: '' });
       startKeepAlive();
       broadcastToTabs({ type: 'room-status', connected: true, roomId: currentConfig.roomId });
     } else if (msg.type === 'error') {
+      clearJoinTimeout();
       updateBadge('disconnected');
-      chrome.storage.local.set({ connState: 'error', lastError: msg.message || 'Bağlantı hatası' });
+      chrome.storage.local.set({ connState: 'error', lastError: msg.message || 'Odaya girilemedi' });
     } else if (msg.type === 'video-sync') {
       broadcastToTabs({
         type: 'apply-video-sync',
@@ -125,6 +161,7 @@ function connectWs() {
   };
 
   ws.onclose = () => {
+    clearJoinTimeout();
     ws = null;
     stopKeepAlive();
     broadcastToTabs({ type: 'room-status', connected: false });
@@ -149,6 +186,7 @@ function scheduleReconnect() {
 
 function disconnectWs() {
   clearTimeout(reconnectTimer);
+  clearJoinTimeout();
   stopKeepAlive();
   if (ws) {
     try { ws.close(); } catch {}
@@ -231,3 +269,4 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
     sendResponse({ ok: true });
   }
 });
+
