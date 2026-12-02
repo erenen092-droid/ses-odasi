@@ -7,6 +7,9 @@
 
   function showToast(text) {
     if (window.top !== window.self) return;
+    const container = document.fullscreenElement || document.body;
+    if (!container) return;
+
     let toast = document.getElementById('ses-odasi-sync-toast');
     if (!toast) {
       toast = document.createElement('div');
@@ -28,7 +31,9 @@
         transition: 'opacity 0.25s ease',
         pointerEvents: 'none'
       });
-      document.body.appendChild(toast);
+    }
+    if (toast.parentElement !== container) {
+      container.appendChild(toast);
     }
     toast.textContent = text;
     toast.style.opacity = '1';
@@ -56,7 +61,7 @@
       type: 'video-event',
       action,
       currentTime: video.currentTime,
-      playbackRate: video.playbackRate || 1
+      paused: Boolean(video.paused)
     }).catch(() => {});
   }
 
@@ -77,12 +82,12 @@
   chrome.runtime.onMessage.addListener(msg => {
     if (msg.type !== 'apply-video-sync' || !msg.data) return;
 
-    const { action, currentTime, name } = msg.data;
+    const { action, currentTime, paused, name } = msg.data;
     const isNetflix = location.hostname.includes('netflix.com');
     ignoreEventsUntil = Date.now() + (isNetflix ? 3000 : 1600);
 
     if (isNetflix) {
-      window.postMessage({ source: 'SES_ODASI_EXT', action, currentTime }, '*');
+      window.postMessage({ source: 'SES_ODASI_EXT', action, currentTime, paused }, '*');
     } else {
       const video = findPrimaryVideo();
       if (!video) return;
@@ -93,6 +98,9 @@
         video.play().catch(() => {});
       } else if (action === 'pause') {
         video.pause();
+      } else if (action === 'seek') {
+        if (paused) video.pause();
+        else video.play().catch(() => {});
       }
     }
 

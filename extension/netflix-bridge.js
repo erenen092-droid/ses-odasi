@@ -20,7 +20,7 @@
 
   window.addEventListener('message', event => {
     if (event.source !== window || event.data?.source !== 'SES_ODASI_EXT') return;
-    const { action, currentTime } = event.data;
+    const { action, currentTime, paused } = event.data;
     const player = getNetflixPlayer();
     if (!player) return;
 
@@ -39,6 +39,12 @@
         }, needsSeek ? 150 : 0);
       } else if (action === 'seek') {
         if (needsSeek) player.seek(targetMs);
+        setTimeout(() => {
+          try {
+            if (paused) player.pause();
+            else player.play();
+          } catch {}
+        }, 150);
       }
     } catch {}
   });

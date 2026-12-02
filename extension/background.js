@@ -71,14 +71,11 @@ function connectWs() {
   }
 
   ws.onopen = () => {
-    updateBadge('connected');
-    chrome.storage.local.set({ connState: 'connected' });
-    startKeepAlive();
     ws.send(JSON.stringify({
       type: 'join',
-      roomId: currentConfig.roomId.toLowerCase(),
+      room: currentConfig.roomId.toLowerCase(),
       name: currentConfig.userName || 'Misafir',
-      clientType: 'extension'
+      isExtension: true
     }));
   };
 
@@ -86,13 +83,25 @@ function connectWs() {
     let msg;
     try { msg = JSON.parse(event.data); } catch { return; }
 
-    if (msg.type === 'video-sync' && msg.data) {
+    if (msg.type === 'joined') {
+      updateBadge('connected');
+      chrome.storage.local.set({ connState: 'connected', lastError: '' });
+      startKeepAlive();
+    } else if (msg.type === 'error') {
+      updateBadge('disconnected');
+      chrome.storage.local.set({ connState: 'error', lastError: msg.message || 'Bağlantı hatası' });
+    } else if (msg.type === 'video-sync') {
       chrome.tabs.query({}, tabs => {
         for (const tab of tabs) {
           if (tab.id) {
             chrome.tabs.sendMessage(tab.id, {
               type: 'apply-video-sync',
-              data: msg.data
+              data: {
+                action: msg.action,
+                currentTime: msg.currentTime,
+                paused: Boolean(msg.paused),
+                name: msg.name
+              }
             }).catch(() => {});
           }
         }
@@ -177,14 +186,10 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
     if (currentConfig.active) {
       ws.send(JSON.stringify({
         type: 'video-sync',
-        roomId: currentConfig.roomId,
-        data: {
-          action: msg.action,
-          currentTime: msg.currentTime,
-          playbackRate: msg.playbackRate || 1,
-          name: currentConfig.userName || 'Partnerin',
-          url: sender.tab ? sender.tab.url : ''
-        }
+        action: msg.action,
+        currentTime: msg.currentTime,
+        paused: Boolean(msg.paused),
+        name: currentConfig.userName || 'Partnerin'
       }));
     }
   }
