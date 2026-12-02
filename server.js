@@ -86,7 +86,11 @@ function removeFromRoom(ws) {
   const members = rooms.get(ws.room);
   if (members) {
     members.delete(ws);
-    for (const peer of members) send(peer, { type: 'peer-left', id: ws.id });
+    if (!ws.isExtension) {
+      for (const peer of members) {
+        if (!peer.isExtension) send(peer, { type: 'peer-left', id: ws.id });
+      }
+    }
     if (!members.size) rooms.delete(ws.room);
   }
   ws.room = null;
@@ -96,6 +100,7 @@ wss.on('connection', ws => {
   ws.id = Math.random().toString(36).slice(2, 10);
   ws.isAlive = true;
   ws.muted = true;
+  ws.isExtension = false;
   ws.on('pong', () => { ws.isAlive = true; });
 
   ws.on('message', raw => {
@@ -109,28 +114,37 @@ wss.on('connection', ws => {
       }
       removeFromRoom(ws);
       const members = rooms.get(room) || new Set();
-      if (members.size >= 8) {
+      const voiceMembers = [...members].filter(m => !m.isExtension);
+
+      ws.isExtension = Boolean(msg.isExtension);
+      if (!ws.isExtension && voiceMembers.length >= 8) {
         return send(ws, { type: 'error', message: 'Bu oda dolu (en fazla 8 kişi).' });
       }
+
       ws.name = cleanName(msg.name);
       ws.muted = Boolean(msg.muted ?? true);
-      const peers = [...members].map(peer => ({
+
+      const peers = voiceMembers.map(peer => ({
         id: peer.id,
         name: peer.name,
         muted: Boolean(peer.muted)
       }));
+
       members.add(ws);
       rooms.set(room, members);
       ws.room = room;
       send(ws, { type: 'joined', id: ws.id, peers });
-      for (const peer of members) {
-        if (peer !== ws) {
-          send(peer, {
-            type: 'peer-joined',
-            id: ws.id,
-            name: ws.name,
-            muted: ws.muted
-          });
+
+      if (!ws.isExtension) {
+        for (const peer of members) {
+          if (peer !== ws && !peer.isExtension) {
+            send(peer, {
+              type: 'peer-joined',
+              id: ws.id,
+              name: ws.name,
+              muted: ws.muted
+            });
+          }
         }
       }
       return;
@@ -141,12 +155,16 @@ wss.on('connection', ws => {
     if (msg.type === 'set-name') {
       ws.name = cleanName(msg.name);
       for (const peer of rooms.get(ws.room) || []) {
-        if (peer !== ws) send(peer, { type: 'peer-name', id: ws.id, name: ws.name });
+        if (peer !== ws && !peer.isExtension) {
+          send(peer, { type: 'peer-name', id: ws.id, name: ws.name });
+        }
       }
     } else if (msg.type === 'mute-state') {
       ws.muted = Boolean(msg.muted);
       for (const peer of rooms.get(ws.room) || []) {
-        if (peer !== ws) send(peer, { type: 'peer-mute', id: ws.id, muted: ws.muted });
+        if (peer !== ws && !peer.isExtension) {
+          send(peer, { type: 'peer-mute', id: ws.id, muted: ws.muted });
+        }
       }
     } else if (msg.type === 'chat') {
       const text = cleanChat(msg.text);
@@ -158,9 +176,28 @@ wss.on('connection', ws => {
         text,
         ts: Date.now()
       };
-      for (const peer of rooms.get(ws.room) || []) send(peer, payload);
+      for (const peer of rooms.get(ws.room) || []) {
+        if (!peer.isExtension) send(peer, payload);
+      }
+    } else if (msg.type === 'video-sync') {
+      const action = ['play', 'pause', 'seek'].includes(msg.action) ? msg.action : null;
+      const currentTime = Number(msg.currentTime);
+      if (!action || !Number.isFinite(currentTime) || currentTime < 0) return;
+
+      const payload = {
+        type: 'video-sync',
+        from: ws.id,
+        name: cleanName(msg.name || ws.name),
+        action,
+        currentTime,
+        paused: Boolean(msg.paused),
+        ts: Date.now()
+      };
+      for (const peer of rooms.get(ws.room) || []) {
+        if (peer !== ws) send(peer, payload);
+      }
     } else if (['offer', 'answer', 'ice'].includes(msg.type) && typeof msg.to === 'string') {
-      const peer = [...(rooms.get(ws.room) || [])].find(candidate => candidate.id === msg.to);
+      const peer = [...(rooms.get(ws.room) || [])].find(candidate => candidate.id === msg.to && !candidate.isExtension);
       if (peer) send(peer, { type: msg.type, from: ws.id, data: msg.data });
     } else if (msg.type === 'leave') {
       removeFromRoom(ws);

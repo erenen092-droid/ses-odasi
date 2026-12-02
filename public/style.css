@@ -57,7 +57,9 @@ h1{font:700 clamp(42px,5vw,62px)/1.11 Manrope,sans-serif;letter-spacing:-3.5px;m
 
 .room-panel{background:#191a22;border:1px solid #ffffff12;border-radius:14px;overflow:hidden}
 .room-panel-head{height:52px;border-bottom:1px solid #ffffff0d;display:flex;align-items:center;justify-content:space-between;padding:0 20px;font-size:11px;color:#a4a5af}
-.room-panel-head>div{letter-spacing:1.4px;font-size:10px;display:flex;align-items:center;gap:9px}
+.room-panel-head>div:first-child{letter-spacing:1.4px;font-size:10px;display:flex;align-items:center;gap:9px}
+.head-right{display:flex;align-items:center;gap:12px}
+.sync-badge{background:#b7ef7518;color:var(--accent);border:1px solid #b7ef7544;padding:3px 9px;border-radius:99px;font-size:10px;font-weight:600}
 .live-dot{width:7px;height:7px;border-radius:50%;background:var(--accent)}
 
 .settings-panel{border-bottom:1px solid #ffffff0d;padding:0 19px 15px}
@@ -99,6 +101,7 @@ h1{font:700 clamp(42px,5vw,62px)/1.11 Manrope,sans-serif;letter-spacing:-3.5px;m
 .chat-messages{max-height:140px;overflow-y:auto;display:flex;flex-direction:column;gap:7px;margin-bottom:8px;font-size:12px}
 .chat-messages:empty{display:none}
 .chat-line{line-height:1.45;color:#e2e2ea;word-break:break-word;display:flex;align-items:baseline;gap:6px}
+.chat-line.system-sync{color:#9ca0b0;font-size:11px;font-style:italic}
 .chat-author{font-weight:700;white-space:nowrap;flex-shrink:0}
 .chat-text{color:#dcdce4}
 .chat-line a{color:#7cc4ff;text-decoration:underline}

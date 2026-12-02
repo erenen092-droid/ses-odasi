@@ -1,6 +1,6 @@
 # Ses Odası
 
-Arkadaşlarınla davet bağlantısı üzerinden tarayıcıda sesli konuşmak için küçük bir web uygulaması.
+Arkadaşlarınla davet bağlantısı üzerinden tarayıcıda sesli konuşmak ve dizi/film oynatımını senkronize etmek için web uygulaması + tarayıcı eklentisi.
 
 ## Yerel kullanım
 
@@ -9,12 +9,10 @@ Arkadaşlarınla davet bağlantısı üzerinden tarayıcıda sesli konuşmak iç
 3. `npm start` ile sunucuyu başlat.
 4. `http://localhost:3000` adresini aç.
 
-## Özellikler
+## Birlikte Dizi İzleme Eklentisi (`extension/` klasörü)
 
-- WebRTC ile doğrudan tarayıcılar arası düşük gecikmeli sesli sohbet
-- Konuşma algılama (Voice Activity Detection) ve yeşil konuşma halkası
-- Susturma durumu senkronizasyonu ve kişi bazlı ses seviyesi kontrolü
-- Web Audio API ile bildirim sesleri ve canlı mikrofon testi (loopback)
-- Bağlantı koptuğunda otomatik yeniden bağlanma (auto-reconnect)
-- Masaüstü tarayıcılarda ses giriş/çıkış cihazı seçimi ve klavye kısayolları (`M` veya `Space`)
-- Kişiye özel renkli oda içi hızlı mesaj/bağlantı paylaşımı
+1. Chrome, Edge veya Brave'de `chrome://extensions` adresini aç.
+2. Sağ üstten **Geliştirici modu (Developer mode)** anahtarını aç.
+3. **Paketlenmemiş öğe yükle (Load unpacked)** butonuna bas ve proje içindeki `extension` klasörünü seç.
+4. Ses Odası uygulamasında açık olan oda kodunu kopyala (veya eklenti popup'ına sunucu adresini + oda kodunu yazıp **Bağlan**'a bas).
+5. Netflix, Prime Video, Disney+, YouTube veya herhangi bir dizi sitesini açtığında oynat/duraklat/ileri-geri sarma hareketleri odadaki diğer kişiyle anında senkronize olur.

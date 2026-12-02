@@ -1,0 +1,114 @@
+<!doctype html>
+<html lang="tr">
+<head>
+  <meta charset="utf-8">
+  <title>Ses Odası Watch Sync</title>
+  <style>
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      width: 300px;
+      padding: 16px;
+      background: #111218;
+      color: #f5f4f1;
+      font-family: system-ui, -apple-system, sans-serif;
+    }
+    .header {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      font-weight: 700;
+      font-size: 15px;
+      margin-bottom: 12px;
+    }
+    .badge {
+      width: 22px;
+      height: 22px;
+      border-radius: 6px;
+      background: #b7ef75;
+      color: #161b11;
+      display: grid;
+      place-items: center;
+      font-size: 13px;
+    }
+    label {
+      display: block;
+      font-size: 11px;
+      color: #9e9fab;
+      margin: 10px 0 5px;
+    }
+    input {
+      width: 100%;
+      height: 36px;
+      border-radius: 8px;
+      border: 1px solid #2e303c;
+      background: #191a22;
+      color: #fff;
+      padding: 0 10px;
+      font-size: 13px;
+      outline: none;
+    }
+    input:focus { border-color: #b7ef75; }
+    .btn-row {
+      display: flex;
+      gap: 8px;
+      margin-top: 14px;
+    }
+    button {
+      flex: 1;
+      height: 38px;
+      border-radius: 8px;
+      border: 0;
+      font-weight: 700;
+      font-size: 12px;
+      cursor: pointer;
+    }
+    #connect-btn { background: #b7ef75; color: #192012; }
+    #disconnect-btn { background: #2d2024; color: #f08f98; border: 1px solid #f08f9833; }
+    .status {
+      margin-top: 12px;
+      padding: 8px 10px;
+      border-radius: 8px;
+      background: #191a22;
+      font-size: 11px;
+      color: #a4a5b2;
+      display: flex;
+      align-items: center;
+      gap: 7px;
+    }
+    .dot {
+      width: 8px;
+      height: 8px;
+      border-radius: 50%;
+      background: #6e707d;
+    }
+    .dot.connected { background: #b7ef75; box-shadow: 0 0 8px #b7ef75; }
+    .dot.connecting { background: #ffd166; }
+    .dot.error { background: #f08f98; }
+  </style>
+</head>
+<body>
+  <div class="header"><span class="badge">🎬</span> Birlikte Dizi İzle</div>
+
+  <label for="server-url">Ses Odası Sunucu Adresi</label>
+  <input id="server-url" placeholder="https://ses-odasi.onrender.com">
+
+  <label for="room-code">Oda Kodu</label>
+  <input id="room-code" maxlength="6" placeholder="ör. a7k2pz">
+
+  <label for="display-name">Adın (Bildirimde görünür)</label>
+  <input id="display-name" maxlength="24" placeholder="ör. Eren">
+
+  <div class="btn-row">
+    <button id="connect-btn" type="button">Odaya Bağlan</button>
+    <button id="disconnect-btn" type="button">Durdur</button>
+  </div>
+
+  <div class="status">
+    <span id="status-dot" class="dot"></span>
+    <span id="status-text">Bağlı değil</span>
+  </div>
+
+  <script src="popup.js"></script>
+</body>
+</html>

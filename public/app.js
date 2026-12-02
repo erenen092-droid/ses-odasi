@@ -8,6 +8,7 @@ const micButton = document.querySelector('#mic-toggle');
 const statusText = document.querySelector('#connection-status');
 const roomLabel = document.querySelector('#room-label');
 const peopleCount = document.querySelector('#people-count');
+const syncBadge = document.querySelector('#sync-badge');
 const nameInput = document.querySelector('#display-name');
 const volumeSlider = document.querySelector('#volume-slider');
 const volumeValue = document.querySelector('#volume-value');
@@ -86,6 +87,15 @@ function makeCode() {
   const alphabet = 'abcdefghjkmnpqrstuvwxyz23456789';
   const bytes = crypto.getRandomValues(new Uint8Array(6));
   return [...bytes].map(byte => alphabet[byte % alphabet.length]).join('');
+}
+function formatTimestamp(sec) {
+  const s = Math.max(0, Math.floor(Number(sec) || 0));
+  const h = Math.floor(s / 3600);
+  const m = Math.floor((s % 3600) / 60);
+  const rem = s % 60;
+  return h > 0
+    ? `${h}:${String(m).padStart(2, '0')}:${String(rem).padStart(2, '0')}`
+    : `${m}:${String(rem).padStart(2, '0')}`;
 }
 
 function getAudioContext() {
@@ -272,6 +282,7 @@ function showRoom(code, fromUserGesture = false) {
   home.classList.add('hidden');
   roomView.classList.remove('hidden');
   roomLabel.textContent = `ODA · ${roomCode.toUpperCase()}`;
+  syncBadge.classList.add('hidden');
   roomError.textContent = '';
   chatMessages.innerHTML = '';
   nameInput.value = currentDisplayName;
@@ -637,6 +648,20 @@ function appendChatMessage(senderId, name, text) {
   chatMessages.scrollTop = chatMessages.scrollHeight;
 }
 
+function appendSystemSyncLog(msg) {
+  syncBadge.classList.remove('hidden');
+  const line = document.createElement('div');
+  line.className = 'chat-line system-sync';
+  const actionLabel = msg.action === 'play'
+    ? 'videoyu başlattı'
+    : msg.action === 'pause'
+      ? 'videoyu duraklattı'
+      : 'videoyu sardı';
+  line.textContent = `🎬 ${cleanDisplayName(msg.name)} ${actionLabel} (${formatTimestamp(msg.currentTime)})`;
+  chatMessages.append(line);
+  chatMessages.scrollTop = chatMessages.scrollHeight;
+}
+
 async function handleMessage(msg) {
   if (msg.type === 'error') {
     roomJoinFailed = true;
@@ -720,6 +745,8 @@ async function handleMessage(msg) {
     applyPeerMuteUI(msg.id, msg.muted);
   } else if (msg.type === 'chat') {
     appendChatMessage(msg.id, cleanDisplayName(msg.name), String(msg.text || ''));
+  } else if (msg.type === 'video-sync') {
+    appendSystemSyncLog(msg);
   }
 }
 

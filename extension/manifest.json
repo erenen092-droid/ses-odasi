@@ -1,0 +1,23 @@
+{
+  "manifest_version": 3,
+  "name": "Ses Odası — Birlikte Dizi İzle",
+  "version": "1.0.0",
+  "description": "Netflix, Disney+, Prime Video ve diğer platformlarda oynat/duraklat/sarma komutlarını Ses Odası ile senkronize eder.",
+  "permissions": ["storage"],
+  "host_permissions": ["<all_urls>"],
+  "background": {
+    "service_worker": "background.js"
+  },
+  "action": {
+    "default_popup": "popup.html",
+    "default_title": "Ses Odası Watch Sync"
+  },
+  "content_scripts": [
+    {
+      "matches": ["<all_urls>"],
+      "js": ["content.js"],
+      "all_frames": true,
+      "run_at": "document_idle"
+    }
+  ]
+}
