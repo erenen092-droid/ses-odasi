@@ -17,7 +17,6 @@ let roomJoinFailed = false;
 let socket;
 let localStream;
 let muted = true;
-let audioContext;
 let currentDisplayName = safeStorageGet('sesOdasiName') || 'Misafir';
 const storedVolume = Number(safeStorageGet('sesOdasiVolume') ?? 1);
 let masterVolume = Number.isFinite(storedVolume) ? Math.max(0, Math.min(1, storedVolume)) : 1;
@@ -32,14 +31,6 @@ const remoteAudio = new Map();
 function safeStorageGet(key) { try { return localStorage.getItem(key); } catch { return null; } }
 function safeStorageSet(key, value) { try { localStorage.setItem(key, value); } catch { /* storage can be disabled */ } }
 function cleanDisplayName(value) { return String(value || '').replace(/[\u0000-\u001f\u007f]/g, '').trim().slice(0, 24) || 'Misafir'; }
-function ensureAudioContext() {
-  const Context = window.AudioContext || window.webkitAudioContext;
-  if (!Context) return null;
-  if (!audioContext || audioContext.state === 'closed') audioContext = new Context();
-  if (audioContext.state === 'suspended') audioContext.resume().catch(() => {});
-  return audioContext;
-}
-
 function makeCode() {
   const alphabet = 'abcdefghjkmnpqrstuvwxyz23456789';
   const bytes = crypto.getRandomValues(new Uint8Array(6));
@@ -58,7 +49,6 @@ function showRoom(code) {
 function setStatus(text) { statusText.textContent = text; }
 function send(message) { if (socket?.readyState === WebSocket.OPEN) socket.send(JSON.stringify(message)); }
 function connect() {
-  ensureAudioContext();
   setStatus('Odaya bağlanıyor…');
   const protocol = location.protocol === 'https:' ? 'wss:' : 'ws:';
   socket = new WebSocket(`${protocol}//${location.host}/signal`);
@@ -161,34 +151,21 @@ function makePeer(id, name) {
 }
 async function attachRemoteAudio(id, stream) {
   const previous = remoteAudio.get(id);
-  if (previous) { previous.source?.disconnect(); previous.gain?.disconnect(); previous.audio.remove(); }
+  if (previous) { previous.pause(); previous.srcObject = null; previous.remove(); }
   const audio = document.createElement('audio');
   audio.id = `audio-${id}`; audio.autoplay = true; audio.playsInline = true;
-  const context = ensureAudioContext();
-  let source, gain;
-  if (context) {
-    source = context.createMediaStreamSource(stream);
-    gain = context.createGain(); gain.gain.value = masterVolume;
-    const destination = context.createMediaStreamDestination();
-    source.connect(gain); gain.connect(destination);
-    audio.srcObject = destination.stream;
-  } else {
-    audio.srcObject = stream;
-    audio.volume = masterVolume;
-  }
+  audio.srcObject = stream;
+  audio.volume = masterVolume;
   document.body.append(audio);
-  remoteAudio.set(id, { audio, source, gain });
-  if (context?.state === 'suspended') await context.resume().catch(() => {});
-  audio.play().catch(() => { roomError.textContent = 'Sesi başlatmak için ekrana dokunup mikrofon düğmesine bas.'; });
+  remoteAudio.set(id, audio);
+  try { await audio.play(); }
+  catch { roomError.textContent = 'Tarayıcı sesi başlatmadı. Sayfaya dokunup tekrar deneyin.'; }
 }
 function setMasterVolume(value) {
   masterVolume = Math.max(0, Math.min(1, Number(value) / 100));
   volumeValue.textContent = `${Math.round(masterVolume * 100)}%`;
   safeStorageSet('sesOdasiVolume', String(masterVolume));
-  for (const item of remoteAudio.values()) {
-    if (item.gain) item.gain.gain.value = masterVolume;
-    else item.audio.volume = masterVolume;
-  }
+  for (const audio of remoteAudio.values()) audio.volume = masterVolume;
 }
 async function handleMessage(msg) {
   if (msg.type === 'error') { roomJoinFailed = true; roomError.textContent = msg.message; setStatus('Odaya katılınamadı'); return; }
@@ -226,7 +203,7 @@ async function handleMessage(msg) {
     pendingCandidates.delete(msg.id);
     pendingOffers.delete(msg.id); outgoingPeers.delete(msg.id); startedOffers.delete(msg.id);
     const audioItem = remoteAudio.get(msg.id);
-    audioItem?.source?.disconnect(); audioItem?.gain?.disconnect(); audioItem?.audio.remove(); remoteAudio.delete(msg.id);
+    audioItem?.pause(); if (audioItem) audioItem.srcObject = null; audioItem?.remove(); remoteAudio.delete(msg.id);
     document.querySelector(`[data-peer="${msg.id}"]`)?.remove(); document.querySelector(`#audio-${msg.id}`)?.remove();
     updateCount(); setStatus('Bir arkadaşın odadan çıktı');
   } else if (msg.type === 'peer-name') {
@@ -262,12 +239,10 @@ function leaveRoom() {
   send({ type: 'leave' }); socket?.close();
   for (const pc of peers.values()) pc.close(); peers.clear(); peerNames.clear();
   pendingCandidates.clear(); pendingOffers.clear(); outgoingPeers.clear(); startedOffers.clear();
-  for (const item of remoteAudio.values()) { item.source?.disconnect(); item.gain?.disconnect(); item.audio.remove(); }
+  for (const audio of remoteAudio.values()) { audio.pause(); audio.srcObject = null; audio.remove(); }
   remoteAudio.clear();
   document.querySelectorAll('audio[id^="audio-"]').forEach(audio => audio.remove());
   localStream?.getTracks().forEach(track => track.stop()); localStream = null;
-  if (audioContext && audioContext.state !== 'closed') audioContext.close().catch(() => {});
-  audioContext = null;
   history.pushState({}, '', '/'); roomView.classList.add('hidden'); home.classList.remove('hidden');
   people.querySelectorAll('.person-card:not(.self-card)').forEach(card => card.remove());
   document.querySelector('.self-card .person-state').textContent = 'Mikrofon hazırlanıyor';
@@ -293,13 +268,12 @@ document.querySelector('#name-form').addEventListener('submit', event => {
   document.querySelector('.self-card .person-name').textContent = currentDisplayName;
   document.querySelector('.self-card .avatar').textContent = currentDisplayName[0].toLocaleUpperCase('tr-TR');
   send({ type: 'set-name', name: currentDisplayName });
-  ensureAudioContext();
 });
 volumeSlider.value = String(Math.round(masterVolume * 100));
 setMasterVolume(volumeSlider.value);
 document.querySelector('.self-card .person-name').textContent = currentDisplayName;
 document.querySelector('.self-card .avatar').textContent = currentDisplayName[0].toLocaleUpperCase('tr-TR');
-volumeSlider.addEventListener('input', event => { setMasterVolume(event.target.value); ensureAudioContext(); });
+volumeSlider.addEventListener('input', event => setMasterVolume(event.target.value));
 document.querySelector('#leave-room').addEventListener('click', leaveRoom);
 window.addEventListener('popstate', () => { if (roomView.classList.contains('hidden')) return; leaveRoom(); });
 const initialRoom = new URLSearchParams(location.search).get('room');
