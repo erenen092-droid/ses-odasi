@@ -56,6 +56,27 @@ const peerVolumes = new Map();
 const pendingCandidates = new Map();
 const remoteAudio = new Map();
 
+const USER_COLORS = [
+  { text: '#b7ef75', avatarBg: '#5a733b' },
+  { text: '#7cc4ff', avatarBg: '#375d7d' },
+  { text: '#ff9e7d', avatarBg: '#7d4937' },
+  { text: '#c59bff', avatarBg: '#56437a' },
+  { text: '#ffd166', avatarBg: '#7a632b' },
+  { text: '#ff85b3', avatarBg: '#7a3b53' },
+  { text: '#5ce1e6', avatarBg: '#2b676b' },
+  { text: '#a3e635', avatarBg: '#4d6e19' }
+];
+
+function colorForUser(id, name = '') {
+  const key = String(id || name || 'default');
+  let hash = 0;
+  for (let i = 0; i < key.length; i++) {
+    hash = ((hash << 5) - hash) + key.charCodeAt(i);
+    hash |= 0;
+  }
+  return USER_COLORS[Math.abs(hash) % USER_COLORS.length];
+}
+
 function safeStorageGet(key) { try { return localStorage.getItem(key); } catch { return null; } }
 function safeStorageSet(key, value) { try { localStorage.setItem(key, value); } catch {} }
 function cleanDisplayName(value) {
@@ -173,7 +194,7 @@ function startVadMonitor(key, stream, getCard, isSelf = false) {
           speaking = false;
           card.classList.remove('is-speaking');
           const st = card.querySelector('.person-state');
-          if (st) st.textContent = isSelf ? 'Sohbette' : 'Sohbette';
+          if (st) st.textContent = 'Sohbette';
         }
       }
     }, 90);
@@ -414,12 +435,23 @@ function updateAudioElementVolume(id) {
   audio.volume = Math.max(0, Math.min(1, masterVolume * pVol));
 }
 
+function updateSelfColors() {
+  const selfAvatar = document.querySelector('.self-avatar');
+  if (!selfAvatar) return;
+  const palette = colorForUser(myId || currentDisplayName, currentDisplayName);
+  selfAvatar.style.background = palette.avatarBg;
+}
+
 function addPerson(id, providedName, isMuted = null) {
   const existing = document.querySelector(`[data-peer="${id}"]`);
   const name = nameFor(id, providedName);
+  const palette = colorForUser(id, name);
+
   if (existing) {
     existing.querySelector('.person-name').textContent = name;
-    existing.querySelector('.avatar').childNodes[0].textContent = name[0].toLocaleUpperCase('tr-TR');
+    const av = existing.querySelector('.avatar');
+    av.childNodes[0].textContent = name[0].toLocaleUpperCase('tr-TR');
+    av.style.background = palette.avatarBg;
     if (isMuted !== null) applyPeerMuteUI(id, isMuted);
     return;
   }
@@ -431,6 +463,7 @@ function addPerson(id, providedName, isMuted = null) {
 
   const avatar = document.createElement('div');
   avatar.className = 'avatar';
+  avatar.style.background = palette.avatarBg;
   avatar.textContent = name[0].toLocaleUpperCase('tr-TR');
 
   const badge = document.createElement('span');
@@ -570,12 +603,19 @@ function setMasterVolume(value) {
   for (const id of remoteAudio.keys()) updateAudioElementVolume(id);
 }
 
-function appendChatMessage(name, text) {
+function appendChatMessage(senderId, name, text) {
   const line = document.createElement('div');
   line.className = 'chat-line';
-  const author = document.createElement('b');
+
+  const palette = colorForUser(senderId, name);
+  const author = document.createElement('span');
+  author.className = 'chat-author';
+  author.style.color = palette.text;
   author.textContent = `${name}:`;
   line.append(author);
+
+  const textWrap = document.createElement('span');
+  textWrap.className = 'chat-text';
 
   const urlRegex = /(https?:\/\/[^\s]+)/g;
   const parts = text.split(urlRegex);
@@ -586,12 +626,13 @@ function appendChatMessage(name, text) {
       a.target = '_blank';
       a.rel = 'noopener noreferrer';
       a.textContent = part;
-      line.append(a);
+      textWrap.append(a);
     } else {
-      line.append(document.createTextNode(part));
+      textWrap.append(document.createTextNode(part));
     }
   }
 
+  line.append(textWrap);
   chatMessages.append(line);
   chatMessages.scrollTop = chatMessages.scrollHeight;
 }
@@ -608,6 +649,7 @@ async function handleMessage(msg) {
     roomJoinFailed = false;
     roomError.textContent = '';
     myId = msg.id;
+    updateSelfColors();
     setStatus(msg.peers.length ? 'Arkadaşların bağlanıyor…' : 'Oda hazır · bağlantıyı arkadaşlarına gönder');
 
     for (const entry of msg.peers) {
@@ -677,7 +719,7 @@ async function handleMessage(msg) {
   } else if (msg.type === 'peer-mute') {
     applyPeerMuteUI(msg.id, msg.muted);
   } else if (msg.type === 'chat') {
-    appendChatMessage(cleanDisplayName(msg.name), String(msg.text || ''));
+    appendChatMessage(msg.id, cleanDisplayName(msg.name), String(msg.text || ''));
   }
 }
 
@@ -839,6 +881,7 @@ document.querySelector('#name-form').addEventListener('submit', event => {
   safeStorageSet('sesOdasiName', currentDisplayName);
   document.querySelector('.self-card .person-name').textContent = currentDisplayName;
   document.querySelector('.self-card .avatar').childNodes[0].textContent = currentDisplayName[0].toLocaleUpperCase('tr-TR');
+  updateSelfColors();
   send({ type: 'set-name', name: currentDisplayName });
 });
 
@@ -865,6 +908,7 @@ volumeSlider.value = String(Math.round(masterVolume * 100));
 setMasterVolume(volumeSlider.value);
 document.querySelector('.self-card .person-name').textContent = currentDisplayName;
 document.querySelector('.self-card .avatar').childNodes[0].textContent = currentDisplayName[0].toLocaleUpperCase('tr-TR');
+updateSelfColors();
 volumeSlider.addEventListener('input', event => setMasterVolume(event.target.value));
 
 document.querySelector('#leave-room').addEventListener('click', leaveRoom);
