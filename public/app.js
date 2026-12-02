@@ -12,14 +12,32 @@ const nameInput = document.querySelector('#display-name');
 const volumeSlider = document.querySelector('#volume-slider');
 const volumeValue = document.querySelector('#volume-value');
 const retryMicButton = document.querySelector('#retry-mic');
+const micSelect = document.querySelector('#mic-select');
+const speakerSelect = document.querySelector('#speaker-select');
+const outputBlock = document.querySelector('#output-block');
+const micTestBtn = document.querySelector('#mic-test-btn');
+const chatMessages = document.querySelector('#chat-messages');
+const chatForm = document.querySelector('#chat-form');
+const chatInput = document.querySelector('#chat-input');
 
 let roomCode = '';
 let roomJoinFailed = false;
+let manualLeave = false;
+let reconnectTimer = null;
+let reconnectAttempts = 0;
 let myId = '';
 let socket;
 let localStream = null;
 let micRequestPromise = null;
 let muted = true;
+let selectedMicId = '';
+let selectedSpeakerId = '';
+
+let audioCtx = null;
+let loopbackAudio = null;
+let isTestingMic = false;
+const vadMonitors = new Map();
+
 let iceConfig = {
   iceServers: [
     { urls: 'stun:stun.l.google.com:19302' },
@@ -33,6 +51,8 @@ let masterVolume = Number.isFinite(storedVolume) ? Math.max(0, Math.min(1, store
 
 const peers = new Map();
 const peerNames = new Map();
+const peerMutes = new Map();
+const peerVolumes = new Map();
 const pendingCandidates = new Map();
 const remoteAudio = new Map();
 
@@ -45,6 +65,167 @@ function makeCode() {
   const alphabet = 'abcdefghjkmnpqrstuvwxyz23456789';
   const bytes = crypto.getRandomValues(new Uint8Array(6));
   return [...bytes].map(byte => alphabet[byte % alphabet.length]).join('');
+}
+
+function getAudioContext() {
+  if (!audioCtx) {
+    const Ctx = window.AudioContext || window.webkitAudioContext;
+    if (Ctx) audioCtx = new Ctx();
+  }
+  if (audioCtx && audioCtx.state === 'suspended') {
+    audioCtx.resume().catch(() => {});
+  }
+  return audioCtx;
+}
+
+function playTone(type) {
+  const ctx = getAudioContext();
+  if (!ctx) return;
+  try {
+    const now = ctx.currentTime;
+    const osc = ctx.createOscillator();
+    const gain = ctx.createGain();
+    osc.connect(gain);
+    gain.connect(ctx.destination);
+
+    if (type === 'join') {
+      osc.type = 'sine';
+      osc.frequency.setValueAtTime(523.25, now);
+      osc.frequency.exponentialRampToValueAtTime(659.25, now + 0.12);
+      gain.gain.setValueAtTime(0.06, now);
+      gain.gain.exponentialRampToValueAtTime(0.001, now + 0.25);
+      osc.start(now);
+      osc.stop(now + 0.26);
+    } else if (type === 'leave') {
+      osc.type = 'sine';
+      osc.frequency.setValueAtTime(493.88, now);
+      osc.frequency.exponentialRampToValueAtTime(369.99, now + 0.14);
+      gain.gain.setValueAtTime(0.05, now);
+      gain.gain.exponentialRampToValueAtTime(0.001, now + 0.26);
+      osc.start(now);
+      osc.stop(now + 0.27);
+    } else if (type === 'unmute') {
+      osc.type = 'triangle';
+      osc.frequency.setValueAtTime(587.33, now);
+      osc.frequency.setValueAtTime(783.99, now + 0.06);
+      gain.gain.setValueAtTime(0.04, now);
+      gain.gain.exponentialRampToValueAtTime(0.001, now + 0.15);
+      osc.start(now);
+      osc.stop(now + 0.16);
+    } else if (type === 'mute') {
+      osc.type = 'triangle';
+      osc.frequency.setValueAtTime(523.25, now);
+      osc.frequency.setValueAtTime(392.00, now + 0.06);
+      gain.gain.setValueAtTime(0.04, now);
+      gain.gain.exponentialRampToValueAtTime(0.001, now + 0.15);
+      osc.start(now);
+      osc.stop(now + 0.16);
+    }
+  } catch {}
+}
+
+function startVadMonitor(key, stream, getCard, isSelf = false) {
+  stopVadMonitor(key);
+  const ctx = getAudioContext();
+  if (!ctx || !stream || !stream.getAudioTracks().length) return;
+
+  try {
+    const source = ctx.createMediaStreamSource(stream);
+    const analyser = ctx.createAnalyser();
+    analyser.fftSize = 256;
+    analyser.smoothingTimeConstant = 0.6;
+    source.connect(analyser);
+
+    const data = new Uint8Array(analyser.frequencyBinCount);
+    let speaking = false;
+    let silenceFrames = 0;
+
+    const timer = setInterval(() => {
+      const card = getCard();
+      if (!card) return;
+
+      if (isSelf && muted) {
+        if (speaking) {
+          speaking = false;
+          card.classList.remove('is-speaking');
+          const st = card.querySelector('.person-state');
+          if (st && localStream) st.textContent = 'Mikrofon kapalı';
+        }
+        return;
+      }
+
+      analyser.getByteFrequencyData(data);
+      let sum = 0;
+      for (let i = 0; i < data.length; i++) sum += data[i];
+      const avg = sum / data.length;
+
+      if (avg > 16) {
+        silenceFrames = 0;
+        if (!speaking) {
+          speaking = true;
+          card.classList.add('is-speaking');
+          const st = card.querySelector('.person-state');
+          if (st) st.textContent = 'Konuşuyor…';
+        }
+      } else if (speaking) {
+        silenceFrames++;
+        if (silenceFrames > 5) {
+          speaking = false;
+          card.classList.remove('is-speaking');
+          const st = card.querySelector('.person-state');
+          if (st) st.textContent = isSelf ? 'Sohbette' : 'Sohbette';
+        }
+      }
+    }, 90);
+
+    vadMonitors.set(key, { timer, source, analyser });
+  } catch {}
+}
+
+function stopVadMonitor(key) {
+  const item = vadMonitors.get(key);
+  if (!item) return;
+  clearInterval(item.timer);
+  try { item.source.disconnect(); } catch {}
+  vadMonitors.delete(key);
+}
+
+async function refreshDevices() {
+  if (!navigator.mediaDevices?.enumerateDevices) return;
+  try {
+    const devices = await navigator.mediaDevices.enumerateDevices();
+    const mics = devices.filter(d => d.kind === 'audioinput');
+    const speakers = devices.filter(d => d.kind === 'audiooutput');
+
+    if (mics.length) {
+      const currentMic = micSelect.value || selectedMicId;
+      micSelect.innerHTML = '';
+      mics.forEach((d, idx) => {
+        const opt = document.createElement('option');
+        opt.value = d.deviceId;
+        opt.textContent = d.label || `Mikrofon ${idx + 1}`;
+        micSelect.append(opt);
+      });
+      if (currentMic && [...micSelect.options].some(o => o.value === currentMic)) {
+        micSelect.value = currentMic;
+      }
+    }
+
+    if (speakers.length && 'setSinkId' in HTMLMediaElement.prototype) {
+      outputBlock.classList.remove('hidden');
+      const currentSpk = speakerSelect.value || selectedSpeakerId;
+      speakerSelect.innerHTML = '';
+      speakers.forEach((d, idx) => {
+        const opt = document.createElement('option');
+        opt.value = d.deviceId;
+        opt.textContent = d.label || `Hoparlör ${idx + 1}`;
+        speakerSelect.append(opt);
+      });
+      if (currentSpk && [...speakerSelect.options].some(o => o.value === currentSpk)) {
+        speakerSelect.value = currentSpk;
+      }
+    }
+  } catch {}
 }
 
 async function loadIceConfig() {
@@ -62,14 +243,20 @@ async function loadIceConfig() {
 function showRoom(code, fromUserGesture = false) {
   roomCode = code.toLowerCase();
   roomJoinFailed = false;
+  manualLeave = false;
+  reconnectAttempts = 0;
+  clearTimeout(reconnectTimer);
+
   history.pushState({}, '', `/?room=${encodeURIComponent(roomCode)}`);
   home.classList.add('hidden');
   roomView.classList.remove('hidden');
   roomLabel.textContent = `ODA · ${roomCode.toUpperCase()}`;
   roomError.textContent = '';
+  chatMessages.innerHTML = '';
   nameInput.value = currentDisplayName;
 
   if (fromUserGesture) {
+    getAudioContext();
     requestMicrophone();
   }
   connect();
@@ -78,32 +265,58 @@ function showRoom(code, fromUserGesture = false) {
 function setStatus(text) { statusText.textContent = text; }
 function send(message) { if (socket?.readyState === WebSocket.OPEN) socket.send(JSON.stringify(message)); }
 
+function cleanupPeersOnly() {
+  for (const pc of peers.values()) pc.close();
+  peers.clear();
+  pendingCandidates.clear();
+  for (const [id, audio] of remoteAudio.entries()) {
+    stopVadMonitor(id);
+    audio.pause();
+    audio.srcObject = null;
+    audio.remove();
+  }
+  remoteAudio.clear();
+  document.querySelectorAll('audio[id^="audio-"]').forEach(audio => audio.remove());
+  people.querySelectorAll('.person-card:not(.self-card)').forEach(card => card.remove());
+  updateCount();
+}
+
 async function connect() {
-  setStatus('Odaya bağlanıyor…');
+  clearTimeout(reconnectTimer);
+  setStatus(reconnectAttempts > 0 ? `Yeniden bağlanılıyor (${reconnectAttempts})…` : 'Odaya bağlanıyor…');
   await loadIceConfig();
+
   const protocol = location.protocol === 'https:' ? 'wss:' : 'ws:';
   socket = new WebSocket(`${protocol}//${location.host}/signal`);
 
   socket.addEventListener('open', () => {
-    send({ type: 'join', room: roomCode, name: currentDisplayName });
+    reconnectAttempts = 0;
+    send({ type: 'join', room: roomCode, name: currentDisplayName, muted });
     if (!localStream && !micRequestPromise) {
       requestMicrophone();
     }
   });
 
   socket.addEventListener('message', event => handleMessage(JSON.parse(event.data)));
+
   socket.addEventListener('close', () => {
-    if (!roomView.classList.contains('hidden')) {
-      setStatus('Bağlantı kesildi · sayfayı yenileyip tekrar dene');
-    }
+    if (manualLeave || roomView.classList.contains('hidden')) return;
+    cleanupPeersOnly();
+    reconnectAttempts++;
+    const delay = Math.min(10000, 1500 * Math.pow(1.4, Math.min(reconnectAttempts, 5)));
+    setStatus('Bağlantı koptu · otomatik yeniden bağlanıyor…');
+    reconnectTimer = setTimeout(connect, delay);
   });
+
   socket.addEventListener('error', () => {
-    roomError.textContent = 'Sunucuya bağlanılamadı. Bağlantıyı yenileyip tekrar deneyin.';
+    if (!reconnectAttempts) {
+      roomError.textContent = 'Sunucuyla bağlantı kuruluyor, lütfen bekleyin…';
+    }
   });
 }
 
-async function requestMicrophone() {
-  if (localStream) return localStream;
+async function requestMicrophone(deviceId = '') {
+  if (localStream && !deviceId) return localStream;
   if (micRequestPromise) return micRequestPromise;
 
   if (!navigator.mediaDevices?.getUserMedia) {
@@ -115,13 +328,27 @@ async function requestMicrophone() {
 
   document.querySelector('.self-card .person-state').textContent = 'Mikrofon izni bekleniyor…';
 
-  micRequestPromise = navigator.mediaDevices.getUserMedia({ audio: true, video: false })
+  const constraints = deviceId
+    ? { audio: { deviceId: { exact: deviceId } }, video: false }
+    : { audio: true, video: false };
+
+  micRequestPromise = navigator.mediaDevices.getUserMedia(constraints)
     .then(async stream => {
+      if (localStream) {
+        localStream.getTracks().forEach(t => t.stop());
+      }
       localStream = stream;
       micButton.disabled = false;
       retryMicButton.classList.add('hidden');
       if (!roomJoinFailed) roomError.textContent = '';
-      setMuted(true);
+
+      await refreshDevices();
+      startVadMonitor('self', localStream, () => document.querySelector('.self-card'), true);
+      setMuted(muted, false);
+
+      if (isTestingMic && loopbackAudio) {
+        loopbackAudio.srcObject = localStream;
+      }
 
       const audioTrack = localStream.getAudioTracks()[0];
       if (audioTrack) {
@@ -168,21 +395,49 @@ function nameFor(id, providedName) {
   return peerNames.get(id);
 }
 
-function addPerson(id, providedName) {
+function applyPeerMuteUI(id, isMuted) {
+  peerMutes.set(id, Boolean(isMuted));
+  const card = document.querySelector(`[data-peer="${id}"]`);
+  if (!card) return;
+  card.classList.toggle('is-muted', Boolean(isMuted));
+  if (isMuted) {
+    card.classList.remove('is-speaking');
+    const st = card.querySelector('.person-state');
+    if (st && st.textContent === 'Konuşuyor…') st.textContent = 'Sohbette';
+  }
+}
+
+function updateAudioElementVolume(id) {
+  const audio = remoteAudio.get(id);
+  if (!audio) return;
+  const pVol = peerVolumes.get(id) ?? 1;
+  audio.volume = Math.max(0, Math.min(1, masterVolume * pVol));
+}
+
+function addPerson(id, providedName, isMuted = null) {
   const existing = document.querySelector(`[data-peer="${id}"]`);
   const name = nameFor(id, providedName);
   if (existing) {
     existing.querySelector('.person-name').textContent = name;
-    existing.querySelector('.avatar').textContent = name[0].toLocaleUpperCase('tr-TR');
+    existing.querySelector('.avatar').childNodes[0].textContent = name[0].toLocaleUpperCase('tr-TR');
+    if (isMuted !== null) applyPeerMuteUI(id, isMuted);
     return;
   }
+
   const card = document.createElement('div');
   card.className = 'person-card';
   card.dataset.peer = id;
+  if (isMuted ?? peerMutes.get(id)) card.classList.add('is-muted');
 
   const avatar = document.createElement('div');
   avatar.className = 'avatar';
   avatar.textContent = name[0].toLocaleUpperCase('tr-TR');
+
+  const badge = document.createElement('span');
+  badge.className = 'mute-badge';
+  badge.title = 'Mikrofonu kapalı';
+  badge.textContent = '🔇';
+  avatar.append(badge);
 
   const label = document.createElement('span');
   label.className = 'person-name';
@@ -192,7 +447,22 @@ function addPerson(id, providedName) {
   state.className = 'person-state';
   state.textContent = 'Bağlanıyor…';
 
-  card.append(avatar, label, state);
+  const volWrap = document.createElement('div');
+  volWrap.className = 'peer-volume';
+  volWrap.title = 'Kişi ses düzeyi';
+  const volRange = document.createElement('input');
+  volRange.type = 'range';
+  volRange.min = '0';
+  volRange.max = '100';
+  volRange.value = String(Math.round((peerVolumes.get(id) ?? 1) * 100));
+  volRange.ariaLabel = `${name} ses düzeyi`;
+  volRange.addEventListener('input', () => {
+    peerVolumes.set(id, Number(volRange.value) / 100);
+    updateAudioElementVolume(id);
+  });
+  volWrap.append(volRange);
+
+  card.append(avatar, label, state, volWrap);
   people.append(card);
   updateCount();
 }
@@ -202,9 +472,9 @@ function updateCount() {
   peopleCount.textContent = `${n} kişi`;
 }
 
-function makePeer(id, name) {
+function makePeer(id, name, isMuted = null) {
   if (peers.has(id)) {
-    addPerson(id, name);
+    addPerson(id, name, isMuted);
     return peers.get(id);
   }
 
@@ -227,6 +497,7 @@ function makePeer(id, name) {
   pc.ontrack = event => {
     const stream = event.streams[0] || new MediaStream([event.track]);
     attachRemoteAudio(id, stream);
+    startVadMonitor(id, stream, () => document.querySelector(`[data-peer="${id}"]`), false);
     const card = document.querySelector(`[data-peer="${id}"]`);
     if (card) card.querySelector('.person-state').textContent = 'Sohbette';
   };
@@ -245,7 +516,7 @@ function makePeer(id, name) {
   };
 
   peers.set(id, pc);
-  addPerson(id, name);
+  addPerson(id, name, isMuted);
   return pc;
 }
 
@@ -271,15 +542,19 @@ async function attachRemoteAudio(id, stream) {
   audio.autoplay = true;
   audio.playsInline = true;
   audio.srcObject = stream;
-  audio.volume = masterVolume;
+  if (selectedSpeakerId && typeof audio.setSinkId === 'function') {
+    audio.setSinkId(selectedSpeakerId).catch(() => {});
+  }
   document.body.append(audio);
   remoteAudio.set(id, audio);
+  updateAudioElementVolume(id);
 
   try {
     await audio.play();
   } catch {
     roomError.textContent = 'Sesi duymak için ekrana herhangi bir yere dokun.';
     const unlock = () => {
+      getAudioContext();
       for (const el of remoteAudio.values()) el.play().catch(() => {});
       if (!roomJoinFailed) roomError.textContent = '';
       document.removeEventListener('pointerdown', unlock);
@@ -292,7 +567,33 @@ function setMasterVolume(value) {
   masterVolume = Math.max(0, Math.min(1, Number(value) / 100));
   volumeValue.textContent = `${Math.round(masterVolume * 100)}%`;
   safeStorageSet('sesOdasiVolume', String(masterVolume));
-  for (const audio of remoteAudio.values()) audio.volume = masterVolume;
+  for (const id of remoteAudio.keys()) updateAudioElementVolume(id);
+}
+
+function appendChatMessage(name, text) {
+  const line = document.createElement('div');
+  line.className = 'chat-line';
+  const author = document.createElement('b');
+  author.textContent = `${name}:`;
+  line.append(author);
+
+  const urlRegex = /(https?:\/\/[^\s]+)/g;
+  const parts = text.split(urlRegex);
+  for (const part of parts) {
+    if (/^https?:\/\//.test(part)) {
+      const a = document.createElement('a');
+      a.href = part;
+      a.target = '_blank';
+      a.rel = 'noopener noreferrer';
+      a.textContent = part;
+      line.append(a);
+    } else {
+      line.append(document.createTextNode(part));
+    }
+  }
+
+  chatMessages.append(line);
+  chatMessages.scrollTop = chatMessages.scrollHeight;
 }
 
 async function handleMessage(msg) {
@@ -305,19 +606,21 @@ async function handleMessage(msg) {
 
   if (msg.type === 'joined') {
     roomJoinFailed = false;
+    roomError.textContent = '';
     myId = msg.id;
     setStatus(msg.peers.length ? 'Arkadaşların bağlanıyor…' : 'Oda hazır · bağlantıyı arkadaşlarına gönder');
 
     for (const entry of msg.peers) {
-      const peer = typeof entry === 'string' ? { id: entry, name: '' } : entry;
+      const peer = typeof entry === 'string' ? { id: entry, name: '', muted: true } : entry;
       if (!peer?.id) continue;
-      const pc = makePeer(peer.id, peer.name);
+      const pc = makePeer(peer.id, peer.name, peer.muted);
       if (myId < peer.id) {
         await createAndSendOffer(peer.id, pc);
       }
     }
   } else if (msg.type === 'peer-joined') {
-    const pc = makePeer(msg.id, msg.name);
+    playTone('join');
+    const pc = makePeer(msg.id, msg.name, msg.muted);
     setStatus('Bir arkadaşın odaya katıldı…');
     if (myId && myId < msg.id) {
       await createAndSendOffer(msg.id, pc);
@@ -351,9 +654,12 @@ async function handleMessage(msg) {
       pendingCandidates.set(msg.from, queue);
     }
   } else if (msg.type === 'peer-left') {
+    playTone('leave');
+    stopVadMonitor(msg.id);
     peers.get(msg.id)?.close();
     peers.delete(msg.id);
     peerNames.delete(msg.id);
+    peerMutes.delete(msg.id);
     pendingCandidates.delete(msg.id);
 
     const audioItem = remoteAudio.get(msg.id);
@@ -368,6 +674,10 @@ async function handleMessage(msg) {
     setStatus('Bir arkadaşın odadan çıktı');
   } else if (msg.type === 'peer-name') {
     addPerson(msg.id, msg.name);
+  } else if (msg.type === 'peer-mute') {
+    applyPeerMuteUI(msg.id, msg.muted);
+  } else if (msg.type === 'chat') {
+    appendChatMessage(cleanDisplayName(msg.name), String(msg.text || ''));
   }
 }
 
@@ -378,7 +688,8 @@ async function applyPendingCandidates(id, pc) {
   pendingCandidates.delete(id);
 }
 
-function setMuted(value) {
+function setMuted(value, playFeedback = true) {
+  const changed = muted !== value;
   muted = value;
   if (localStream) {
     localStream.getAudioTracks().forEach(track => { track.enabled = !muted; });
@@ -388,27 +699,45 @@ function setMuted(value) {
     ? '<span class="mic-symbol">♩</span><span>Mikrofonu aç</span>'
     : '<span class="mic-symbol">♩</span><span>Mikrofon açık</span>';
 
-  const state = document.querySelector('.self-card .person-state');
-  if (state && localStream) {
-    state.textContent = muted ? 'Mikrofon kapalı' : 'Sohbette';
+  const selfCard = document.querySelector('.self-card');
+  if (selfCard) {
+    selfCard.classList.toggle('is-muted', muted);
+    if (muted) selfCard.classList.remove('is-speaking');
+    const state = selfCard.querySelector('.person-state');
+    if (state && localStream) {
+      state.textContent = muted ? 'Mikrofon kapalı' : 'Sohbette';
+    }
+  }
+
+  if (changed && playFeedback) {
+    playTone(muted ? 'mute' : 'unmute');
+  }
+  send({ type: 'mute-state', muted });
+}
+
+function stopMicTest() {
+  isTestingMic = false;
+  micTestBtn.classList.remove('active');
+  micTestBtn.textContent = 'Test et';
+  if (loopbackAudio) {
+    loopbackAudio.pause();
+    loopbackAudio.srcObject = null;
+    loopbackAudio.remove();
+    loopbackAudio = null;
   }
 }
 
 function leaveRoom() {
+  manualLeave = true;
+  clearTimeout(reconnectTimer);
+  stopMicTest();
+  stopVadMonitor('self');
+
   send({ type: 'leave' });
   socket?.close();
-  for (const pc of peers.values()) pc.close();
-  peers.clear();
+  cleanupPeersOnly();
   peerNames.clear();
-  pendingCandidates.clear();
-
-  for (const audio of remoteAudio.values()) {
-    audio.pause();
-    audio.srcObject = null;
-    audio.remove();
-  }
-  remoteAudio.clear();
-  document.querySelectorAll('audio[id^="audio-"]').forEach(audio => audio.remove());
+  peerMutes.clear();
 
   localStream?.getTracks().forEach(track => track.stop());
   localStream = null;
@@ -417,11 +746,15 @@ function leaveRoom() {
   history.pushState({}, '', '/');
   roomView.classList.add('hidden');
   home.classList.remove('hidden');
-  people.querySelectorAll('.person-card:not(.self-card)').forEach(card => card.remove());
-  document.querySelector('.self-card .person-state').textContent = 'Mikrofon hazırlanıyor';
+  const selfCard = document.querySelector('.self-card');
+  selfCard.classList.add('is-muted');
+  selfCard.classList.remove('is-speaking');
+  selfCard.querySelector('.person-state').textContent = 'Mikrofon hazırlanıyor';
   retryMicButton.classList.add('hidden');
   micButton.disabled = true;
-  setMuted(true);
+  muted = true;
+  micButton.classList.add('muted');
+  micButton.innerHTML = '<span class="mic-symbol">♩</span><span>Mikrofonu aç</span>';
   updateCount();
 }
 
@@ -448,8 +781,9 @@ document.querySelector('#copy-link').addEventListener('click', async event => {
 });
 
 micButton.addEventListener('click', async () => {
+  getAudioContext();
   if (!localStream) {
-    await requestMicrophone();
+    await requestMicrophone(selectedMicId);
     if (localStream) setMuted(false);
     return;
   }
@@ -457,7 +791,45 @@ micButton.addEventListener('click', async () => {
 });
 
 retryMicButton.addEventListener('click', async () => {
-  await requestMicrophone();
+  getAudioContext();
+  await requestMicrophone(selectedMicId);
+});
+
+micSelect.addEventListener('change', async () => {
+  selectedMicId = micSelect.value;
+  await requestMicrophone(selectedMicId);
+});
+
+speakerSelect.addEventListener('change', () => {
+  selectedSpeakerId = speakerSelect.value;
+  for (const audio of remoteAudio.values()) {
+    if (typeof audio.setSinkId === 'function') {
+      audio.setSinkId(selectedSpeakerId).catch(() => {});
+    }
+  }
+});
+
+micTestBtn.addEventListener('click', async () => {
+  getAudioContext();
+  if (isTestingMic) {
+    stopMicTest();
+    return;
+  }
+  const stream = await requestMicrophone(selectedMicId);
+  if (!stream) return;
+
+  if (muted) setMuted(false);
+  isTestingMic = true;
+  micTestBtn.classList.add('active');
+  micTestBtn.textContent = 'Testi durdur';
+
+  loopbackAudio = document.createElement('audio');
+  loopbackAudio.autoplay = true;
+  loopbackAudio.playsInline = true;
+  loopbackAudio.srcObject = stream;
+  loopbackAudio.volume = 0.85;
+  document.body.append(loopbackAudio);
+  loopbackAudio.play().catch(() => {});
 });
 
 document.querySelector('#name-form').addEventListener('submit', event => {
@@ -466,14 +838,33 @@ document.querySelector('#name-form').addEventListener('submit', event => {
   nameInput.value = currentDisplayName;
   safeStorageSet('sesOdasiName', currentDisplayName);
   document.querySelector('.self-card .person-name').textContent = currentDisplayName;
-  document.querySelector('.self-card .avatar').textContent = currentDisplayName[0].toLocaleUpperCase('tr-TR');
+  document.querySelector('.self-card .avatar').childNodes[0].textContent = currentDisplayName[0].toLocaleUpperCase('tr-TR');
   send({ type: 'set-name', name: currentDisplayName });
+});
+
+chatForm.addEventListener('submit', event => {
+  event.preventDefault();
+  const text = chatInput.value.trim();
+  if (!text) return;
+  send({ type: 'chat', text });
+  chatInput.value = '';
+});
+
+window.addEventListener('keydown', event => {
+  if (roomView.classList.contains('hidden')) return;
+  const tag = document.activeElement?.tagName;
+  if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
+
+  if (event.code === 'KeyM' || event.code === 'Space') {
+    event.preventDefault();
+    micButton.click();
+  }
 });
 
 volumeSlider.value = String(Math.round(masterVolume * 100));
 setMasterVolume(volumeSlider.value);
 document.querySelector('.self-card .person-name').textContent = currentDisplayName;
-document.querySelector('.self-card .avatar').textContent = currentDisplayName[0].toLocaleUpperCase('tr-TR');
+document.querySelector('.self-card .avatar').childNodes[0].textContent = currentDisplayName[0].toLocaleUpperCase('tr-TR');
 volumeSlider.addEventListener('input', event => setMasterVolume(event.target.value));
 
 document.querySelector('#leave-room').addEventListener('click', leaveRoom);
