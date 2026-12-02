@@ -28,4 +28,5 @@ Render'ın ücretsiz servisi 15 dakika gelen trafik olmadığında uykuya geçeb
 - Ses, WebRTC ile katılımcıların tarayıcıları arasında doğrudan aktarılır. Bu nedenle küçük arkadaş grupları için uygundur.
 - Bazı ağlar doğrudan WebRTC bağlantısını engelleyebilir. Daha iyi erişim için dağıtımda bir TURN servisi yapılandırılmalıdır; bu sürümde TURN bilgileri henüz eklenmemiştir.
 - Oda kodları tahmin edilebilir kısa davet kodlarıdır; özel veya hassas konuşmalar için erişim kontrolü henüz yoktur.
-- Görünen ad ve gelen ses düzeyi tarayıcıda saklanır. Ses çıkış cihazı seçimi yalnızca tarayıcının desteklediği cihazlarda açılır; mobil tarayıcı desteklemiyorsa telefonun kendi ses çıkış menüsü kullanılmalıdır.
+- Görünen ad ve gelen ses düzeyi tarayıcıda saklanır. Odaya katılım mikrofon izninden önce başlar; mikrofon reddedilirse katılımcılar yine listelenir ve izin daha sonra tekrar istenebilir.
+- Ses çıkış cihazı seçimi `selectAudioOutput` / `setSinkId` desteği olan tarayıcılarda açılır. Mobilde Ahize/Hoparlör düğmeleri desteklenen Audio Session API'ye rota isteği gönderir; cihaz ve tarayıcı uygulamıyorsa telefonun ses menüsü kullanılmalıdır.
