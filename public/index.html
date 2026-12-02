@@ -31,7 +31,7 @@
           </form>
           <p id="home-error" class="error-text" aria-live="polite"></p>
         </div>
-        <div class="fine-print"><span class="lock-icon">◈</span> Konuşmalar doğrudan cihazlar arasında aktarılır.</div>
+        <div class="fine-print"><span class="lock-icon">◈</span> Konuşmalar ve görüntüler doğrudan cihazlar arasında aktarılır.</div>
       </div>
       <div class="hero-art" aria-hidden="true">
         <div class="orbit orbit-one"></div><div class="orbit orbit-two"></div>
@@ -64,7 +64,7 @@
         </div>
 
         <details class="settings-panel">
-          <summary>Ses, cihaz ve profil ayarları <span>⌄</span></summary>
+          <summary>Ses, kamera, gürültü engelleyici ve profil ayarları <span>⌄</span></summary>
           <div class="settings-grid">
             <form id="name-form" class="setting-block name-setting">
               <label for="display-name">Görünen ad</label>
@@ -89,14 +89,32 @@
               </div>
             </div>
 
+            <div class="setting-block camera-device-setting">
+              <label for="cam-select">Kamera</label>
+              <select id="cam-select" class="device-select" aria-label="Kamera seçimi">
+                <option value="">Varsayılan kamera</option>
+              </select>
+            </div>
+
             <div id="output-block" class="setting-block output-setting hidden">
               <label for="speaker-select">Ses çıkışı</label>
               <select id="speaker-select" class="device-select" aria-label="Ses çıkışı seçimi">
                 <option value="">Varsayılan hoparlör</option>
               </select>
             </div>
+
+            <div class="setting-block noise-setting">
+              <label for="noise-mode">Gürültü engelleyici (Mouse / Ortam)</label>
+              <select id="noise-mode" class="device-select" aria-label="Gürültü engelleyici modu">
+                <option value="aggressive">Güçlü (Mouse + Fan + Ortam)</option>
+                <option value="balanced">Dengeli (Tavsiye edilen)</option>
+                <option value="off">Kapalı (Ham mikrofon)</option>
+              </select>
+            </div>
           </div>
         </details>
+
+        <div id="camera-grid" class="camera-grid hidden" aria-label="Kamera görüntüleri"></div>
 
         <div id="people" class="people">
           <div class="person-card self-card is-muted">
@@ -120,6 +138,9 @@
             <span>Kısayol: <b>M</b> veya <b>Boşluk</b> ile mikrofonu aç/kapat</span>
           </div>
           <div class="control-buttons">
+            <button id="cam-toggle" class="control-btn cam-btn off" type="button">
+              <span>📷</span><span>Kamerayı aç</span>
+            </button>
             <button id="mic-toggle" class="control-btn mic-btn muted" disabled>
               <span class="mic-symbol">♩</span><span>Mikrofonu aç</span>
             </button>
@@ -134,7 +155,7 @@
       </div>
     </section>
 
-    <footer><span>küçük odalar, uzun sohbetler.</span><span class="footer-right">WEBRTC SESLİ SOHBET + WATCH SYNC <i>•</i> v2.2</span></footer>
+    <footer><span>küçük odalar, uzun sohbetler.</span><span class="footer-right">WEBRTC SES + KAMERA + GÜRÜLTÜ KALKANI + WATCH SYNC <i>•</i> v2.4</span></footer>
   </main>
   <script src="/app.js" defer></script>
 </body>

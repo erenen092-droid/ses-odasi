@@ -78,9 +78,20 @@ h1{font:700 clamp(42px,5vw,62px)/1.11 Manrope,sans-serif;letter-spacing:-3.5px;m
 .test-btn.active{background:#3a272c;color:var(--danger);border-color:#f08f9866}
 .volume-slider{width:100%;margin:7px 0;accent-color:var(--accent)}
 
+/* Kamera Izgarası — Birlikte izlerken yan yana / kompakt mini kartlar */
+.camera-grid{padding:18px 20px 4px;display:grid;grid-template-columns:repeat(auto-fit,minmax(195px,1fr));gap:12px}
+.cam-tile{position:relative;background:#12131a;border:1px solid #ffffff14;border-radius:12px;overflow:hidden;aspect-ratio:16/10;display:flex;align-items:center;justify-content:center}
+.cam-tile.self-cam{border-color:#b7ef7544}
+.cam-tile video{width:100%;height:100%;object-fit:cover;display:block}
+.cam-tile.self-cam video{transform:scaleX(-1)}
+.cam-tag{position:absolute;left:8px;bottom:8px;background:#111218cc;backdrop-filter:blur(6px);border:1px solid #ffffff18;color:#f5f4f1;font-size:10px;font-weight:600;padding:3px 8px;border-radius:99px}
+.cam-pip-btn{position:absolute;right:8px;bottom:8px;background:#111218cc;border:1px solid #ffffff18;color:#e8e8eb;font-size:10px;font-weight:600;padding:3px 7px;border-radius:6px;cursor:pointer}
+.cam-pip-btn:hover{border-color:var(--accent);color:var(--accent)}
+
 .people{min-height:190px;padding:28px;display:flex;flex-wrap:wrap;gap:18px;align-content:flex-start}
 .person-card{display:flex;flex-direction:column;align-items:center;width:118px;gap:7px;padding:10px 6px;border-radius:12px;background:#ffffff04;border:1px solid transparent;transition:border-color .2s,background .2s}
 .person-card.is-speaking{border-color:#b7ef7544;background:#b7ef7508}
+.person-card.has-cam .avatar{box-shadow:0 0 0 2px #7cc4ff77}
 .avatar{width:64px;height:64px;border-radius:22px;display:grid;place-items:center;font:700 23px Manrope;background:#514889;color:#f6f3ff;position:relative;transition:box-shadow .12s ease,transform .12s ease}
 .avatar::after{content:"";position:absolute;bottom:-2px;right:-3px;width:12px;height:12px;border-radius:50%;border:3px solid #191a22;background:#8d8f99;transition:background .2s}
 .person-card.is-speaking .avatar{box-shadow:0 0 0 3px var(--accent),0 0 18px #b7ef7566;transform:scale(1.03)}
@@ -114,11 +125,12 @@ h1{font:700 clamp(42px,5vw,62px)/1.11 Manrope,sans-serif;letter-spacing:-3.5px;m
 .room-hint{display:flex;align-items:center;gap:8px;color:#898a96;font-size:11px}
 .room-hint b{color:#c9cad4;font-weight:600}
 .hint-icon{font-size:16px;color:var(--accent)}
-.control-buttons{display:flex;gap:9px}
+.control-buttons{display:flex;gap:9px;flex-wrap:wrap}
 .control-btn,.leave-btn{height:39px;border-radius:8px;padding:0 13px;display:flex;align-items:center;gap:8px;font:600 11px "DM Sans";cursor:pointer}
 .control-btn{background:var(--accent);color:#1b2115;border:0}
 .control-btn:disabled{opacity:.5;cursor:wait}
-.control-btn.muted{background:#31323c;color:#e5e5e9}
+.control-btn.muted,.control-btn.cam-btn.off{background:#31323c;color:#e5e5e9}
+.control-btn.cam-btn.active{background:#7cc4ff;color:#0f1722}
 .mic-symbol{font-size:16px}
 .leave-btn{background:#312126;color:#e6adb0;border:1px solid #8e485033}
 .leave-btn span{font-size:17px}
@@ -147,6 +159,7 @@ footer{height:62px;border-top:1px solid #ffffff12;display:flex;align-items:cente
   .room-view{padding-top:38px}
   .room-heading{align-items:flex-start;gap:16px;flex-direction:column}
   .room-heading h1{font-size:36px}
+  .camera-grid{padding:14px 14px 4px;grid-template-columns:repeat(auto-fit,minmax(150px,1fr))}
   .people{padding:20px 14px;gap:12px}
   .person-card{width:104px}
   .room-controls{align-items:flex-start;flex-direction:column}
