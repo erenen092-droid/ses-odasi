@@ -5,6 +5,7 @@ const roomError = document.querySelector('#room-error');
 const codeInput = document.querySelector('#room-code');
 const people = document.querySelector('#people');
 const micButton = document.querySelector('#mic-toggle');
+const camButton = document.querySelector('#cam-toggle');
 const statusText = document.querySelector('#connection-status');
 const roomLabel = document.querySelector('#room-label');
 const peopleCount = document.querySelector('#people-count');
@@ -14,12 +15,16 @@ const volumeSlider = document.querySelector('#volume-slider');
 const volumeValue = document.querySelector('#volume-value');
 const retryMicButton = document.querySelector('#retry-mic');
 const micSelect = document.querySelector('#mic-select');
+const camSelect = document.querySelector('#cam-select');
 const speakerSelect = document.querySelector('#speaker-select');
 const outputBlock = document.querySelector('#output-block');
 const micTestBtn = document.querySelector('#mic-test-btn');
 const chatMessages = document.querySelector('#chat-messages');
 const chatForm = document.querySelector('#chat-form');
 const chatInput = document.querySelector('#chat-input');
+const selfVideoBox = document.querySelector('#self-video-box');
+const selfVideoEl = document.querySelector('#self-video');
+const selfPipBtn = document.querySelector('#self-pip-btn');
 
 let roomCode = '';
 let roomJoinFailed = false;
@@ -29,9 +34,12 @@ let reconnectAttempts = 0;
 let myId = '';
 let socket;
 let localStream = null;
+let localVideoStream = null;
 let micRequestPromise = null;
 let muted = true;
+let cameraOn = false;
 let selectedMicId = '';
+let selectedCamId = '';
 let selectedSpeakerId = '';
 
 let audioCtx = null;
@@ -53,9 +61,11 @@ let masterVolume = Number.isFinite(storedVolume) ? Math.max(0, Math.min(1, store
 const peers = new Map();
 const peerNames = new Map();
 const peerMutes = new Map();
+const peerVideoStates = new Map();
 const peerVolumes = new Map();
 const pendingCandidates = new Map();
 const remoteAudio = new Map();
+const remoteVideo = new Map();
 
 const USER_COLORS = [
   { text: '#b7ef75', avatarBg: '#5a733b' },
@@ -96,6 +106,22 @@ function formatTimestamp(sec) {
   return h > 0
     ? `${h}:${String(m).padStart(2, '0')}:${String(rem).padStart(2, '0')}`
     : `${m}:${String(rem).padStart(2, '0')}`;
+}
+
+async function togglePiP(videoEl) {
+  if (!videoEl || !document.pictureInPictureEnabled) {
+    roomError.textContent = 'Tarayıcın Resim İçinde Resim (PiP) modunu desteklemiyor.';
+    return;
+  }
+  try {
+    if (document.pictureInPictureElement === videoEl) {
+      await document.exitPictureInPicture();
+    } else {
+      await videoEl.requestPictureInPicture();
+    }
+  } catch {
+    roomError.textContent = 'Pencere sabitlenemedi. Önce kameranın görüntüsü gelmeli.';
+  }
 }
 
 function getAudioContext() {
@@ -226,6 +252,7 @@ async function refreshDevices() {
   try {
     const devices = await navigator.mediaDevices.enumerateDevices();
     const mics = devices.filter(d => d.kind === 'audioinput');
+    const cams = devices.filter(d => d.kind === 'videoinput');
     const speakers = devices.filter(d => d.kind === 'audiooutput');
 
     if (mics.length) {
@@ -239,6 +266,20 @@ async function refreshDevices() {
       });
       if (currentMic && [...micSelect.options].some(o => o.value === currentMic)) {
         micSelect.value = currentMic;
+      }
+    }
+
+    if (cams.length && camSelect) {
+      const currentCam = camSelect.value || selectedCamId;
+      camSelect.innerHTML = '';
+      cams.forEach((d, idx) => {
+        const opt = document.createElement('option');
+        opt.value = d.deviceId;
+        opt.textContent = d.label || `Kamera ${idx + 1}`;
+        camSelect.append(opt);
+      });
+      if (currentCam && [...camSelect.options].some(o => o.value === currentCam)) {
+        camSelect.value = currentCam;
       }
     }
 
@@ -308,6 +349,8 @@ function cleanupPeersOnly() {
     audio.remove();
   }
   remoteAudio.clear();
+  remoteVideo.clear();
+  peerVideoStates.clear();
   document.querySelectorAll('audio[id^="audio-"]').forEach(audio => audio.remove());
   people.querySelectorAll('.person-card:not(.self-card)').forEach(card => card.remove());
   updateCount();
@@ -323,7 +366,7 @@ async function connect() {
 
   socket.addEventListener('open', () => {
     reconnectAttempts = 0;
-    send({ type: 'join', room: roomCode, name: currentDisplayName, muted });
+    send({ type: 'join', room: roomCode, name: currentDisplayName, muted, videoEnabled: cameraOn });
     if (!localStream && !micRequestPromise) {
       requestMicrophone();
     }
@@ -385,9 +428,9 @@ async function requestMicrophone(deviceId = '') {
       const audioTrack = localStream.getAudioTracks()[0];
       if (audioTrack) {
         for (const [peerId, pc] of peers.entries()) {
-          const sender = pc.getSenders().find(s => s.track?.kind === 'audio' || !s.track);
-          if (sender) {
-            await sender.replaceTrack(audioTrack);
+          const audioTransceiver = pc.getTransceivers().find(t => t.receiver.track?.kind === 'audio');
+          if (audioTransceiver && audioTransceiver.sender) {
+            await audioTransceiver.sender.replaceTrack(audioTrack).catch(() => {});
           } else {
             pc.addTrack(audioTrack, localStream);
           }
@@ -415,6 +458,91 @@ async function requestMicrophone(deviceId = '') {
   return micRequestPromise;
 }
 
+function updateSelfVideoUI(active) {
+  const selfCard = document.querySelector('.self-card');
+  const selfAvatar = selfCard?.querySelector('.self-avatar');
+  if (!selfCard) return;
+
+  if (active && localVideoStream) {
+    selfVideoEl.srcObject = localVideoStream;
+    selfVideoBox.classList.remove('hidden');
+    selfAvatar?.classList.add('hidden');
+    selfCard.classList.add('has-video');
+    camButton.classList.remove('muted');
+    camButton.innerHTML = '<span class="mic-symbol">📷</span><span>Kamerayı kapat</span>';
+  } else {
+    if (document.pictureInPictureElement === selfVideoEl) {
+      document.exitPictureInPicture().catch(() => {});
+    }
+    selfVideoEl.srcObject = null;
+    selfVideoBox.classList.add('hidden');
+    selfAvatar?.classList.remove('hidden');
+    selfCard.classList.remove('has-video');
+    camButton.classList.add('muted');
+    camButton.innerHTML = '<span class="mic-symbol">📷</span><span>Kamerayı aç</span>';
+  }
+}
+
+async function toggleCamera(forceState = null) {
+  const targetState = forceState !== null ? forceState : !cameraOn;
+
+  if (!targetState) {
+    cameraOn = false;
+    if (localVideoStream) {
+      localVideoStream.getTracks().forEach(t => t.stop());
+      localVideoStream = null;
+    }
+    updateSelfVideoUI(false);
+
+    for (const pc of peers.values()) {
+      const videoTransceiver = pc.getTransceivers().find(t => t.receiver.track?.kind === 'video');
+      if (videoTransceiver && videoTransceiver.sender) {
+        await videoTransceiver.sender.replaceTrack(null).catch(() => {});
+      }
+    }
+    send({ type: 'video-state', enabled: false });
+    return;
+  }
+
+  if (!navigator.mediaDevices?.getUserMedia) {
+    roomError.textContent = 'Kamera erişimi için HTTPS bağlantısı gerekli.';
+    return;
+  }
+
+  try {
+    const videoConstraint = selectedCamId
+      ? { deviceId: { exact: selectedCamId }, width: { ideal: 640 }, height: { ideal: 360 }, frameRate: { ideal: 24 } }
+      : { width: { ideal: 640 }, height: { ideal: 360 }, frameRate: { ideal: 24 } };
+
+    const stream = await navigator.mediaDevices.getUserMedia({ video: videoConstraint, audio: false });
+    if (localVideoStream) {
+      localVideoStream.getTracks().forEach(t => t.stop());
+    }
+    localVideoStream = stream;
+    cameraOn = true;
+    await refreshDevices();
+    updateSelfVideoUI(true);
+
+    const videoTrack = localVideoStream.getVideoTracks()[0];
+    if (videoTrack) {
+      for (const [peerId, pc] of peers.entries()) {
+        const videoTransceiver = pc.getTransceivers().find(t => t.receiver.track?.kind === 'video');
+        if (videoTransceiver && videoTransceiver.sender) {
+          await videoTransceiver.sender.replaceTrack(videoTrack).catch(() => {});
+        } else {
+          pc.addTrack(videoTrack, localVideoStream);
+        }
+        await createAndSendOffer(peerId, pc);
+      }
+    }
+    send({ type: 'video-state', enabled: true });
+  } catch {
+    cameraOn = false;
+    updateSelfVideoUI(false);
+    roomError.textContent = 'Kamera açılamadı. Tarayıcı kamera iznini kontrol et.';
+  }
+}
+
 setInterval(() => {
   if (socket?.readyState === WebSocket.OPEN) send({ type: 'keepalive' });
 }, 120000);
@@ -436,6 +564,35 @@ function applyPeerMuteUI(id, isMuted) {
     card.classList.remove('is-speaking');
     const st = card.querySelector('.person-state');
     if (st && st.textContent === 'Konuşuyor…') st.textContent = 'Sohbette';
+  }
+}
+
+function applyPeerVideoUI(id, enabled) {
+  peerVideoStates.set(id, Boolean(enabled));
+  const card = document.querySelector(`[data-peer="${id}"]`);
+  if (!card) return;
+  const videoBox = card.querySelector('.video-box');
+  const avatar = card.querySelector('.avatar');
+  const videoEl = videoBox?.querySelector('video');
+  const stream = remoteVideo.get(id);
+  const track = stream?.getVideoTracks()[0];
+  const hasLiveTrack = Boolean(track && track.readyState === 'live');
+
+  if (enabled && hasLiveTrack) {
+    if (videoEl && videoEl.srcObject !== stream) {
+      videoEl.srcObject = stream;
+      videoEl.play().catch(() => {});
+    }
+    videoBox?.classList.remove('hidden');
+    avatar?.classList.add('hidden');
+    card.classList.add('has-video');
+  } else {
+    if (videoEl && document.pictureInPictureElement === videoEl) {
+      document.exitPictureInPicture().catch(() => {});
+    }
+    videoBox?.classList.add('hidden');
+    avatar?.classList.remove('hidden');
+    card.classList.remove('has-video');
   }
 }
 
@@ -472,6 +629,20 @@ function addPerson(id, providedName, isMuted = null) {
   card.dataset.peer = id;
   if (isMuted ?? peerMutes.get(id)) card.classList.add('is-muted');
 
+  const videoBox = document.createElement('div');
+  videoBox.className = 'video-box hidden';
+  const videoEl = document.createElement('video');
+  videoEl.autoplay = true;
+  videoEl.playsInline = true;
+  videoEl.muted = true;
+  const pipBtn = document.createElement('button');
+  pipBtn.type = 'button';
+  pipBtn.className = 'pip-btn';
+  pipBtn.title = 'Filmin üstüne sabitle (Picture-in-Picture)';
+  pipBtn.textContent = '📌';
+  pipBtn.addEventListener('click', () => togglePiP(videoEl));
+  videoBox.append(videoEl, pipBtn);
+
   const avatar = document.createElement('div');
   avatar.className = 'avatar';
   avatar.style.background = palette.avatarBg;
@@ -506,7 +677,7 @@ function addPerson(id, providedName, isMuted = null) {
   });
   volWrap.append(volRange);
 
-  card.append(avatar, label, state, volWrap);
+  card.append(videoBox, avatar, label, state, volWrap);
   people.append(card);
   updateCount();
 }
@@ -532,6 +703,14 @@ function makePeer(id, name, isMuted = null) {
     pc.addTransceiver('audio', { direction: 'sendrecv' });
   }
 
+  if (localVideoStream && localVideoStream.getVideoTracks().length > 0) {
+    for (const track of localVideoStream.getVideoTracks()) {
+      pc.addTrack(track, localVideoStream);
+    }
+  } else {
+    pc.addTransceiver('video', { direction: 'sendrecv' });
+  }
+
   pc.onicecandidate = event => {
     if (event.candidate) {
       send({ type: 'ice', to: id, data: event.candidate });
@@ -539,18 +718,36 @@ function makePeer(id, name, isMuted = null) {
   };
 
   pc.ontrack = event => {
-    const stream = event.streams[0] || new MediaStream([event.track]);
-    attachRemoteAudio(id, stream);
-    startVadMonitor(id, stream, () => document.querySelector(`[data-peer="${id}"]`), false);
-    const card = document.querySelector(`[data-peer="${id}"]`);
-    if (card) card.querySelector('.person-state').textContent = 'Sohbette';
+    if (event.track.kind === 'audio') {
+      const stream = event.streams[0] || new MediaStream([event.track]);
+      attachRemoteAudio(id, stream);
+      startVadMonitor(id, stream, () => document.querySelector(`[data-peer="${id}"]`), false);
+      const card = document.querySelector(`[data-peer="${id}"]`);
+      if (card) card.querySelector('.person-state').textContent = 'Sohbette';
+    } else if (event.track.kind === 'video') {
+      const vStream = new MediaStream([event.track]);
+      remoteVideo.set(id, vStream);
+      const card = document.querySelector(`[data-peer="${id}"]`);
+      const videoEl = card?.querySelector('.video-box video');
+      if (videoEl) {
+        videoEl.srcObject = vStream;
+        videoEl.onloadedmetadata = () => {
+          applyPeerVideoUI(id, peerVideoStates.get(id) ?? true);
+        };
+      }
+      applyPeerVideoUI(id, peerVideoStates.get(id) ?? true);
+
+      event.track.onmute = () => applyPeerVideoUI(id, false);
+      event.track.onunmute = () => applyPeerVideoUI(id, peerVideoStates.get(id) ?? true);
+      event.track.onended = () => applyPeerVideoUI(id, false);
+    }
   };
 
   pc.onconnectionstatechange = () => {
     const card = document.querySelector(`[data-peer="${id}"]`);
     if (pc.connectionState === 'connected') {
       if (card) card.querySelector('.person-state').textContent = 'Sohbette';
-      setStatus('Oda açık · arkadaşlarınla konuşabilirsin');
+      setStatus('Oda açık · konuşabilir ve kameranı açabilirsin');
     } else if (pc.connectionState === 'failed') {
       if (card) card.querySelector('.person-state').textContent = 'Ağ engeli (TURN gerekli)';
       roomError.textContent = 'Farklı ağlar arasında doğrudan bağlantı kurulamadı. Sunucuya TURN ayarları eklenmeli.';
@@ -566,11 +763,12 @@ function makePeer(id, name, isMuted = null) {
 
 async function createAndSendOffer(id, pc) {
   try {
+    if (pc.signalingState !== 'stable') return;
     const offer = await pc.createOffer();
     await pc.setLocalDescription(offer);
     send({ type: 'offer', to: id, data: pc.localDescription });
   } catch {
-    roomError.textContent = 'Ses bağlantısı başlatılamadı.';
+    roomError.textContent = 'Bağlantı başlatılamadı.';
   }
 }
 
@@ -649,6 +847,7 @@ function appendChatMessage(senderId, name, text) {
 }
 
 function appendSystemSyncLog(msg) {
+  if (msg.silent) return;
   syncBadge.classList.remove('hidden');
   const line = document.createElement('div');
   line.className = 'chat-line system-sync';
@@ -680,6 +879,7 @@ async function handleMessage(msg) {
     for (const entry of msg.peers) {
       const peer = typeof entry === 'string' ? { id: entry, name: '', muted: true } : entry;
       if (!peer?.id) continue;
+      peerVideoStates.set(peer.id, Boolean(peer.videoEnabled));
       const pc = makePeer(peer.id, peer.name, peer.muted);
       if (myId < peer.id) {
         await createAndSendOffer(peer.id, pc);
@@ -687,6 +887,7 @@ async function handleMessage(msg) {
     }
   } else if (msg.type === 'peer-joined') {
     playTone('join');
+    peerVideoStates.set(msg.id, Boolean(msg.videoEnabled));
     const pc = makePeer(msg.id, msg.name, msg.muted);
     setStatus('Bir arkadaşın odaya katıldı…');
     if (myId && myId < msg.id) {
@@ -694,14 +895,19 @@ async function handleMessage(msg) {
     }
   } else if (msg.type === 'offer') {
     const pc = makePeer(msg.from, peerNames.get(msg.from));
+    const isPolite = myId > msg.from;
     try {
+      if (pc.signalingState !== 'stable') {
+        if (!isPolite) return;
+        await pc.setLocalDescription({ type: 'rollback' });
+      }
       await pc.setRemoteDescription(msg.data);
       await applyPendingCandidates(msg.from, pc);
       const answer = await pc.createAnswer();
       await pc.setLocalDescription(answer);
       send({ type: 'answer', to: msg.from, data: pc.localDescription });
     } catch {
-      roomError.textContent = 'Ses bağlantısı kurulamadı.';
+      roomError.textContent = 'Bağlantı kurulamadı.';
     }
   } else if (msg.type === 'answer') {
     const pc = peers.get(msg.from);
@@ -727,7 +933,9 @@ async function handleMessage(msg) {
     peers.delete(msg.id);
     peerNames.delete(msg.id);
     peerMutes.delete(msg.id);
+    peerVideoStates.delete(msg.id);
     pendingCandidates.delete(msg.id);
+    remoteVideo.delete(msg.id);
 
     const audioItem = remoteAudio.get(msg.id);
     audioItem?.pause();
@@ -743,6 +951,8 @@ async function handleMessage(msg) {
     addPerson(msg.id, msg.name);
   } else if (msg.type === 'peer-mute') {
     applyPeerMuteUI(msg.id, msg.muted);
+  } else if (msg.type === 'peer-video') {
+    applyPeerVideoUI(msg.id, msg.enabled);
   } else if (msg.type === 'chat') {
     appendChatMessage(msg.id, cleanDisplayName(msg.name), String(msg.text || ''));
   } else if (msg.type === 'video-sync') {
@@ -801,6 +1011,7 @@ function leaveRoom() {
   clearTimeout(reconnectTimer);
   stopMicTest();
   stopVadMonitor('self');
+  toggleCamera(false);
 
   send({ type: 'leave' });
   socket?.close();
@@ -859,6 +1070,9 @@ micButton.addEventListener('click', async () => {
   setMuted(!muted);
 });
 
+camButton.addEventListener('click', () => toggleCamera());
+selfPipBtn.addEventListener('click', () => togglePiP(selfVideoEl));
+
 retryMicButton.addEventListener('click', async () => {
   getAudioContext();
   await requestMicrophone(selectedMicId);
@@ -867,6 +1081,11 @@ retryMicButton.addEventListener('click', async () => {
 micSelect.addEventListener('change', async () => {
   selectedMicId = micSelect.value;
   await requestMicrophone(selectedMicId);
+});
+
+camSelect.addEventListener('change', async () => {
+  selectedCamId = camSelect.value;
+  if (cameraOn) await toggleCamera(true);
 });
 
 speakerSelect.addEventListener('change', () => {
@@ -928,6 +1147,9 @@ window.addEventListener('keydown', event => {
   if (event.code === 'KeyM' || event.code === 'Space') {
     event.preventDefault();
     micButton.click();
+  } else if (event.code === 'KeyV') {
+    event.preventDefault();
+    camButton.click();
   }
 });
 

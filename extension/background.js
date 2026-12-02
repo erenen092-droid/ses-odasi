@@ -48,6 +48,16 @@ function stopKeepAlive() {
   }
 }
 
+function broadcastToTabs(payload) {
+  chrome.tabs.query({}, tabs => {
+    for (const tab of tabs) {
+      if (tab.id) {
+        chrome.tabs.sendMessage(tab.id, payload).catch(() => {});
+      }
+    }
+  });
+}
+
 function connectWs() {
   clearTimeout(reconnectTimer);
   if (!currentConfig.active || !currentConfig.serverUrl || !currentConfig.roomId) {
@@ -87,23 +97,28 @@ function connectWs() {
       updateBadge('connected');
       chrome.storage.local.set({ connState: 'connected', lastError: '' });
       startKeepAlive();
+      broadcastToTabs({ type: 'room-status', connected: true, roomId: currentConfig.roomId });
     } else if (msg.type === 'error') {
       updateBadge('disconnected');
       chrome.storage.local.set({ connState: 'error', lastError: msg.message || 'Bağlantı hatası' });
     } else if (msg.type === 'video-sync') {
-      chrome.tabs.query({}, tabs => {
-        for (const tab of tabs) {
-          if (tab.id) {
-            chrome.tabs.sendMessage(tab.id, {
-              type: 'apply-video-sync',
-              data: {
-                action: msg.action,
-                currentTime: msg.currentTime,
-                paused: Boolean(msg.paused),
-                name: msg.name
-              }
-            }).catch(() => {});
-          }
+      broadcastToTabs({
+        type: 'apply-video-sync',
+        data: {
+          action: msg.action,
+          currentTime: msg.currentTime,
+          paused: Boolean(msg.paused),
+          silent: Boolean(msg.silent),
+          name: msg.name
+        }
+      });
+    } else if (msg.type === 'chat') {
+      broadcastToTabs({
+        type: 'incoming-chat',
+        data: {
+          name: msg.name || 'Misafir',
+          text: msg.text || '',
+          ts: msg.ts || Date.now()
         }
       });
     }
@@ -112,6 +127,7 @@ function connectWs() {
   ws.onclose = () => {
     ws = null;
     stopKeepAlive();
+    broadcastToTabs({ type: 'room-status', connected: false });
     if (currentConfig.active) {
       updateBadge('connecting');
       chrome.storage.local.set({ connState: 'reconnecting' });
@@ -140,6 +156,7 @@ function disconnectWs() {
   }
   updateBadge('disconnected');
   chrome.storage.local.set({ connState: 'disconnected' });
+  broadcastToTabs({ type: 'room-status', connected: false });
 }
 
 chrome.alarms.create('keepAliveAlarm', { periodInMinutes: 0.4 });
@@ -178,6 +195,12 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
     chrome.storage.local.set({ active: false });
     disconnectWs();
     sendResponse({ ok: true });
+  } else if (msg.type === 'get-room-status') {
+    sendResponse({
+      connected: Boolean(ws && ws.readyState === WebSocket.OPEN && currentConfig.active),
+      roomId: currentConfig.roomId,
+      userName: currentConfig.userName
+    });
   } else if (msg.type === 'video-event') {
     if (!ws || ws.readyState !== WebSocket.OPEN) {
       if (currentConfig.active) connectWs();
@@ -189,8 +212,22 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
         action: msg.action,
         currentTime: msg.currentTime,
         paused: Boolean(msg.paused),
+        silent: Boolean(msg.silent),
         name: currentConfig.userName || 'Partnerin'
       }));
     }
+  } else if (msg.type === 'send-chat') {
+    if (!ws || ws.readyState !== WebSocket.OPEN || !currentConfig.active) {
+      sendResponse({ ok: false });
+      return;
+    }
+    const text = String(msg.text || '').trim().slice(0, 280);
+    if (text) {
+      ws.send(JSON.stringify({
+        type: 'chat',
+        text
+      }));
+    }
+    sendResponse({ ok: true });
   }
 });

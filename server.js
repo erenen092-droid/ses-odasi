@@ -54,7 +54,7 @@ const server = http.createServer((req, res) => {
     res.writeHead(200, {
       'Content-Type': types[path.extname(file)] || 'application/octet-stream',
       'X-Content-Type-Options': 'nosniff',
-      'Permissions-Policy': 'microphone=(self)'
+      'Permissions-Policy': 'microphone=(self), camera=(self)'
     });
     res.end(data);
   });
@@ -100,6 +100,7 @@ wss.on('connection', ws => {
   ws.id = Math.random().toString(36).slice(2, 10);
   ws.isAlive = true;
   ws.muted = true;
+  ws.videoEnabled = false;
   ws.isExtension = false;
   ws.on('pong', () => { ws.isAlive = true; });
 
@@ -123,11 +124,13 @@ wss.on('connection', ws => {
 
       ws.name = cleanName(msg.name);
       ws.muted = Boolean(msg.muted ?? true);
+      ws.videoEnabled = Boolean(msg.videoEnabled ?? false);
 
       const peers = voiceMembers.map(peer => ({
         id: peer.id,
         name: peer.name,
-        muted: Boolean(peer.muted)
+        muted: Boolean(peer.muted),
+        videoEnabled: Boolean(peer.videoEnabled)
       }));
 
       members.add(ws);
@@ -142,7 +145,8 @@ wss.on('connection', ws => {
               type: 'peer-joined',
               id: ws.id,
               name: ws.name,
-              muted: ws.muted
+              muted: ws.muted,
+              videoEnabled: ws.videoEnabled
             });
           }
         }
@@ -164,6 +168,13 @@ wss.on('connection', ws => {
       for (const peer of rooms.get(ws.room) || []) {
         if (peer !== ws && !peer.isExtension) {
           send(peer, { type: 'peer-mute', id: ws.id, muted: ws.muted });
+        }
+      }
+    } else if (msg.type === 'video-state') {
+      ws.videoEnabled = Boolean(msg.enabled);
+      for (const peer of rooms.get(ws.room) || []) {
+        if (peer !== ws && !peer.isExtension) {
+          send(peer, { type: 'peer-video', id: ws.id, enabled: ws.videoEnabled });
         }
       }
     } else if (msg.type === 'chat') {
