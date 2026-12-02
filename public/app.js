@@ -55,6 +55,9 @@ const storedVolume = Number(safeStorageGet('sesOdasiVolume') ?? 1);
 let masterVolume = Number.isFinite(storedVolume) ? Math.max(0, Math.min(1, storedVolume)) : 1;
 
 const peers = new Map();
+const makingOffer = new Map();
+const ignoreOffer = new Map();
+const isSettingRemoteAnswerPending = new Map();
 const screenSenders = new Map();
 const screenReceivers = new Map();
 const pendingScreenIce = new Map();
@@ -622,6 +625,9 @@ function send(message) { if (socket?.readyState === WebSocket.OPEN) socket.send(
 function cleanupPeersOnly() {
   for (const pc of peers.values()) pc.close();
   peers.clear();
+  makingOffer.clear();
+  ignoreOffer.clear();
+  isSettingRemoteAnswerPending.clear();
   for (const pc of screenSenders.values()) pc.close();
   screenSenders.clear();
   pendingCandidates.clear();
@@ -878,6 +884,9 @@ function makePeer(id, name, isMuted = null, isScreen = null) {
   }
 
   const pc = new RTCPeerConnection(iceConfig);
+  makingOffer.set(id, false);
+  ignoreOffer.set(id, false);
+  isSettingRemoteAnswerPending.set(id, false);
 
   if (localStream && localStream.getAudioTracks().length > 0) {
     for (const track of localStream.getAudioTracks()) {
@@ -929,12 +938,60 @@ function makePeer(id, name, isMuted = null, isScreen = null) {
 }
 
 async function createAndSendOffer(id, pc) {
+  if (!pc || pc.signalingState === 'closed') return;
+  if (makingOffer.get(id)) return;
   try {
+    makingOffer.set(id, true);
     const offer = await pc.createOffer();
+    if (pc.signalingState !== 'stable') return;
     await pc.setLocalDescription(offer);
     send({ type: 'offer', to: id, data: pc.localDescription });
   } catch {
     roomError.textContent = 'Ses bağlantısı başlatılamadı.';
+  } finally {
+    makingOffer.set(id, false);
+  }
+}
+
+async function handleIncomingOffer(fromId, description) {
+  const pc = makePeer(fromId, peerNames.get(fromId));
+  const polite = !myId || myId > fromId;
+  const offerCollision =
+    description.type === 'offer' &&
+    (makingOffer.get(fromId) || pc.signalingState !== 'stable');
+
+  ignoreOffer.set(fromId, !polite && offerCollision);
+  if (ignoreOffer.get(fromId)) {
+    return;
+  }
+
+  try {
+    if (offerCollision && pc.signalingState === 'have-local-offer') {
+      await Promise.all([
+        pc.setLocalDescription({ type: 'rollback' }),
+        pc.setRemoteDescription(description)
+      ]);
+    } else {
+      await pc.setRemoteDescription(description);
+    }
+    await applyPendingCandidates(fromId, pc);
+    const answer = await pc.createAnswer();
+    await pc.setLocalDescription(answer);
+    send({ type: 'answer', to: fromId, data: pc.localDescription });
+  } catch {
+    roomError.textContent = 'Ses bağlantısı kurulamadı.';
+  }
+}
+
+async function handleIncomingAnswer(fromId, description) {
+  const pc = peers.get(fromId);
+  if (!pc || pc.signalingState !== 'have-local-offer') return;
+  try {
+    isSettingRemoteAnswerPending.set(fromId, true);
+    await pc.setRemoteDescription(description);
+    await applyPendingCandidates(fromId, pc);
+  } catch {} finally {
+    isSettingRemoteAnswerPending.set(fromId, false);
   }
 }
 
@@ -1060,27 +1117,12 @@ async function handleMessage(msg) {
       await createAndSendOffer(msg.id, pc);
     }
   } else if (msg.type === 'offer') {
-    const pc = makePeer(msg.from, peerNames.get(msg.from));
-    try {
-      await pc.setRemoteDescription(msg.data);
-      await applyPendingCandidates(msg.from, pc);
-      const answer = await pc.createAnswer();
-      await pc.setLocalDescription(answer);
-      send({ type: 'answer', to: msg.from, data: pc.localDescription });
-    } catch {
-      roomError.textContent = 'Ses bağlantısı kurulamadı.';
-    }
+    await handleIncomingOffer(msg.from, msg.data);
   } else if (msg.type === 'answer') {
-    const pc = peers.get(msg.from);
-    if (pc) {
-      try {
-        await pc.setRemoteDescription(msg.data);
-        await applyPendingCandidates(msg.from, pc);
-      } catch {}
-    }
+    await handleIncomingAnswer(msg.from, msg.data);
   } else if (msg.type === 'ice') {
     const pc = peers.get(msg.from);
-    if (pc?.remoteDescription) {
+    if (pc?.remoteDescription && !isSettingRemoteAnswerPending.get(msg.from)) {
       try { await pc.addIceCandidate(msg.data); } catch {}
     } else {
       const queue = pendingCandidates.get(msg.from) || [];
@@ -1111,6 +1153,9 @@ async function handleMessage(msg) {
     cleanupRemoteScreen(msg.id);
     peers.get(msg.id)?.close();
     peers.delete(msg.id);
+    makingOffer.delete(msg.id);
+    ignoreOffer.delete(msg.id);
+    isSettingRemoteAnswerPending.delete(msg.id);
     peerNames.delete(msg.id);
     peerMutes.delete(msg.id);
     peerScreenSharing.delete(msg.id);
