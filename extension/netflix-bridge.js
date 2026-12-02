@@ -20,28 +20,14 @@
 
   window.addEventListener('message', event => {
     if (event.source !== window || event.data?.source !== 'SES_ODASI_EXT') return;
-    const { action, currentTime, paused, silent } = event.data;
+    const { action, currentTime, paused } = event.data;
     const player = getNetflixPlayer();
     if (!player) return;
 
     try {
       const targetMs = Math.round(Number(currentTime) * 1000);
       const currentMs = player.getCurrentTime();
-      const thresholdMs = silent ? 1800 : 900;
-      const needsSeek = Number.isFinite(targetMs) && Math.abs(currentMs - targetMs) > thresholdMs;
-
-      if (silent) {
-        if (needsSeek) {
-          player.seek(targetMs);
-          setTimeout(() => {
-            try {
-              if (paused) player.pause();
-              else player.play();
-            } catch {}
-          }, 150);
-        }
-        return;
-      }
+      const needsSeek = Number.isFinite(targetMs) && Math.abs(currentMs - targetMs) > 900;
 
       if (action === 'pause') {
         if (needsSeek) player.seek(targetMs);

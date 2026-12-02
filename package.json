@@ -1,12 +1,8 @@
 {
   "name": "ses-odasi",
-  "version": "2.3.0",
+  "version": "1.0.0",
   "private": true,
-  "description": "Arkadaşlar için davet bağlantılı sesli/görüntülü oda ve birlikte izleme uygulaması",
-  "scripts": {
-    "start": "node server.js"
-  },
-  "dependencies": {
-    "ws": "^8.18.0"
-  }
+  "description": "Arkadaşlar için davet bağlantılı sesli oda ve birlikte izleme uygulaması",
+  "scripts": { "start": "node server.js" },
+  "dependencies": { "ws": "^8.18.0" }
 }

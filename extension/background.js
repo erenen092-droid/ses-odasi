@@ -1,6 +1,5 @@
 let ws = null;
 let reconnectTimer = null;
-let joinTimeout = null;
 let pingTimer = null;
 let currentConfig = { serverUrl: '', roomId: '', userName: '', active: false };
 
@@ -33,13 +32,6 @@ function updateBadge(status) {
   }
 }
 
-function clearJoinTimeout() {
-  if (joinTimeout) {
-    clearTimeout(joinTimeout);
-    joinTimeout = null;
-  }
-}
-
 function startKeepAlive() {
   stopKeepAlive();
   pingTimer = setInterval(() => {
@@ -56,20 +48,8 @@ function stopKeepAlive() {
   }
 }
 
-function broadcastToTabs(payload) {
-  chrome.tabs.query({}, tabs => {
-    for (const tab of tabs) {
-      if (tab.id) {
-        chrome.tabs.sendMessage(tab.id, payload).catch(() => {});
-      }
-    }
-  });
-}
-
 function connectWs() {
   clearTimeout(reconnectTimer);
-  clearJoinTimeout();
-
   if (!currentConfig.active || !currentConfig.serverUrl || !currentConfig.roomId) {
     disconnectWs();
     return;
@@ -81,7 +61,7 @@ function connectWs() {
 
   const wsUrl = buildWsUrl(currentConfig.serverUrl);
   updateBadge('connecting');
-  chrome.storage.local.set({ connState: 'connecting', lastError: '' });
+  chrome.storage.local.set({ connState: 'connecting' });
 
   try {
     ws = new WebSocket(wsUrl);
@@ -90,37 +70,13 @@ function connectWs() {
     return;
   }
 
-  joinTimeout = setTimeout(() => {
-    if (ws && ws.readyState !== WebSocket.OPEN) {
-      try { ws.close(); } catch {}
-      ws = null;
-      if (currentConfig.active) {
-        chrome.storage.local.set({ connState: 'reconnecting', lastError: 'Sunucu yanıt vermedi, tekrar deneniyor…' });
-        scheduleReconnect();
-      }
-    }
-  }, 7000);
-
   ws.onopen = () => {
-    try {
-      ws.send(JSON.stringify({
-        type: 'join',
-        room: currentConfig.roomId.toLowerCase(),
-        name: currentConfig.userName || 'Misafir',
-        isExtension: true
-      }));
-    } catch {
-      try { ws.close(); } catch {}
-    }
-
-    clearJoinTimeout();
-    joinTimeout = setTimeout(() => {
-      chrome.storage.local.get(['connState'], d => {
-        if (d.connState === 'connecting' || d.connState === 'reconnecting') {
-          try { ws?.close(); } catch {}
-        }
-      });
-    }, 6000);
+    ws.send(JSON.stringify({
+      type: 'join',
+      room: currentConfig.roomId.toLowerCase(),
+      name: currentConfig.userName || 'Misafir',
+      isExtension: true
+    }));
   };
 
   ws.onmessage = event => {
@@ -128,43 +84,34 @@ function connectWs() {
     try { msg = JSON.parse(event.data); } catch { return; }
 
     if (msg.type === 'joined') {
-      clearJoinTimeout();
       updateBadge('connected');
       chrome.storage.local.set({ connState: 'connected', lastError: '' });
       startKeepAlive();
-      broadcastToTabs({ type: 'room-status', connected: true, roomId: currentConfig.roomId });
     } else if (msg.type === 'error') {
-      clearJoinTimeout();
       updateBadge('disconnected');
-      chrome.storage.local.set({ connState: 'error', lastError: msg.message || 'Odaya girilemedi' });
+      chrome.storage.local.set({ connState: 'error', lastError: msg.message || 'Bağlantı hatası' });
     } else if (msg.type === 'video-sync') {
-      broadcastToTabs({
-        type: 'apply-video-sync',
-        data: {
-          action: msg.action,
-          currentTime: msg.currentTime,
-          paused: Boolean(msg.paused),
-          silent: Boolean(msg.silent),
-          name: msg.name
-        }
-      });
-    } else if (msg.type === 'chat') {
-      broadcastToTabs({
-        type: 'incoming-chat',
-        data: {
-          name: msg.name || 'Misafir',
-          text: msg.text || '',
-          ts: msg.ts || Date.now()
+      chrome.tabs.query({}, tabs => {
+        for (const tab of tabs) {
+          if (tab.id) {
+            chrome.tabs.sendMessage(tab.id, {
+              type: 'apply-video-sync',
+              data: {
+                action: msg.action,
+                currentTime: msg.currentTime,
+                paused: Boolean(msg.paused),
+                name: msg.name
+              }
+            }).catch(() => {});
+          }
         }
       });
     }
   };
 
   ws.onclose = () => {
-    clearJoinTimeout();
     ws = null;
     stopKeepAlive();
-    broadcastToTabs({ type: 'room-status', connected: false });
     if (currentConfig.active) {
       updateBadge('connecting');
       chrome.storage.local.set({ connState: 'reconnecting' });
@@ -186,7 +133,6 @@ function scheduleReconnect() {
 
 function disconnectWs() {
   clearTimeout(reconnectTimer);
-  clearJoinTimeout();
   stopKeepAlive();
   if (ws) {
     try { ws.close(); } catch {}
@@ -194,7 +140,6 @@ function disconnectWs() {
   }
   updateBadge('disconnected');
   chrome.storage.local.set({ connState: 'disconnected' });
-  broadcastToTabs({ type: 'room-status', connected: false });
 }
 
 chrome.alarms.create('keepAliveAlarm', { periodInMinutes: 0.4 });
@@ -233,12 +178,6 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
     chrome.storage.local.set({ active: false });
     disconnectWs();
     sendResponse({ ok: true });
-  } else if (msg.type === 'get-room-status') {
-    sendResponse({
-      connected: Boolean(ws && ws.readyState === WebSocket.OPEN && currentConfig.active),
-      roomId: currentConfig.roomId,
-      userName: currentConfig.userName
-    });
   } else if (msg.type === 'video-event') {
     if (!ws || ws.readyState !== WebSocket.OPEN) {
       if (currentConfig.active) connectWs();
@@ -250,23 +189,8 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
         action: msg.action,
         currentTime: msg.currentTime,
         paused: Boolean(msg.paused),
-        silent: Boolean(msg.silent),
         name: currentConfig.userName || 'Partnerin'
       }));
     }
-  } else if (msg.type === 'send-chat') {
-    if (!ws || ws.readyState !== WebSocket.OPEN || !currentConfig.active) {
-      sendResponse({ ok: false });
-      return;
-    }
-    const text = String(msg.text || '').trim().slice(0, 280);
-    if (text) {
-      ws.send(JSON.stringify({
-        type: 'chat',
-        text
-      }));
-    }
-    sendResponse({ ok: true });
   }
 });
-
