@@ -1,152 +1,158 @@
-let socket = null;
+let ws = null;
 let reconnectTimer = null;
-let config = {
-  connected: false,
-  serverUrl: 'http://localhost:3000',
-  roomCode: '',
-  displayName: 'Misafir'
-};
+let currentConfig = { serverUrl: '', roomId: '', userName: '', active: false };
 
-let statusState = {
-  state: 'disconnected', // disconnected | connecting | connected | error
-  text: 'Bağlı değil'
-};
-
-function toWsUrl(httpUrl) {
-  const clean = String(httpUrl || 'http://localhost:3000').trim().replace(/\/$/, '');
-  if (clean.startsWith('https://')) return clean.replace(/^https:\/\//, 'wss://') + '/signal';
-  if (clean.startsWith('http://')) return clean.replace(/^http:\/\//, 'ws://') + '/signal';
-  if (clean.startsWith('wss://') || clean.startsWith('ws://')) return clean + '/signal';
-  return 'wss://' + clean + '/signal';
-}
-
-function broadcastStatus() {
-  chrome.runtime.sendMessage({ type: 'sync-status', ...statusState, config }).catch(() => {});
-}
-
-async function broadcastToTabs(payload) {
-  const tabs = await chrome.tabs.query({});
-  for (const tab of tabs) {
-    if (tab.id) {
-      chrome.tabs.sendMessage(tab.id, payload).catch(() => {});
-    }
-  }
-}
-
-function disconnectSocket() {
-  clearTimeout(reconnectTimer);
-  config.connected = false;
-  if (socket) {
-    try { socket.close(); } catch {}
-    socket = null;
-  }
-  statusState = { state: 'disconnected', text: 'Bağlantı kesildi' };
-  chrome.storage.local.set({ watchSyncConfig: config });
-  broadcastStatus();
-}
-
-function connectSocket() {
-  clearTimeout(reconnectTimer);
-  if (!config.connected || !config.roomCode) return;
-
-  if (socket) {
-    try { socket.close(); } catch {}
-    socket = null;
-  }
-
-  statusState = { state: 'connecting', text: 'Odaya bağlanılıyor…' };
-  broadcastStatus();
-
+function normalizeServerUrl(rawUrl) {
+  let clean = (rawUrl || '').trim();
+  if (!clean) return '';
   try {
-    socket = new WebSocket(toWsUrl(config.serverUrl));
+    const parsed = new URL(clean.startsWith('http') || clean.startsWith('ws') ? clean : 'https://' + clean);
+    return `${parsed.protocol}//${parsed.host}`;
   } catch {
-    statusState = { state: 'error', text: 'Sunucu adresi geçersiz' };
-    broadcastStatus();
+    return clean.replace(/\/+$/, '');
+  }
+}
+
+function buildWsUrl(serverUrl, roomId) {
+  const clean = normalizeServerUrl(serverUrl);
+  const wsBase = clean.replace(/^http:\/\//i, 'ws://').replace(/^https:\/\//i, 'wss://');
+  return `${wsBase}/signal`;
+}
+
+function updateBadge(status) {
+  if (status === 'connected') {
+    chrome.action.setBadgeText({ text: 'ON' });
+    chrome.action.setBadgeBackgroundColor({ color: '#10b981' });
+  } else if (status === 'connecting') {
+    chrome.action.setBadgeText({ text: '...' });
+    chrome.action.setBadgeBackgroundColor({ color: '#f59e0b' });
+  } else {
+    chrome.action.setBadgeText({ text: '' });
+  }
+}
+
+function connectWs() {
+  clearTimeout(reconnectTimer);
+  if (!currentConfig.active || !currentConfig.serverUrl || !currentConfig.roomId) {
+    disconnectWs();
     return;
   }
 
-  socket.addEventListener('open', () => {
-    socket.send(JSON.stringify({
-      type: 'join',
-      room: config.roomCode.toLowerCase(),
-      name: config.displayName || 'Misafir',
-      isExtension: true
-    }));
-  });
+  if (ws && (ws.readyState === WebSocket.OPEN || ws.readyState === WebSocket.CONNECTING)) {
+    return;
+  }
 
-  socket.addEventListener('message', async event => {
+  const wsUrl = buildWsUrl(currentConfig.serverUrl, currentConfig.roomId);
+  updateBadge('connecting');
+  chrome.storage.local.set({ connState: 'connecting' });
+
+  try {
+    ws = new WebSocket(wsUrl);
+  } catch {
+    scheduleReconnect();
+    return;
+  }
+
+  ws.onopen = () => {
+    updateBadge('connected');
+    chrome.storage.local.set({ connState: 'connected' });
+    ws.send(JSON.stringify({
+      type: 'join',
+      roomId: currentConfig.roomId.toLowerCase(),
+      name: currentConfig.userName || 'Misafir',
+      clientType: 'extension'
+    }));
+  };
+
+  ws.onmessage = event => {
     let msg;
     try { msg = JSON.parse(event.data); } catch { return; }
 
-    if (msg.type === 'joined') {
-      statusState = { state: 'connected', text: `Oda aktif: ${config.roomCode.toUpperCase()}` };
-      broadcastStatus();
-    } else if (msg.type === 'error') {
-      statusState = { state: 'error', text: msg.message || 'Bağlantı hatası' };
-      broadcastStatus();
-    } else if (msg.type === 'video-sync') {
-      await broadcastToTabs({ type: 'apply-video-sync', data: msg });
+    if (msg.type === 'video-sync' && msg.data) {
+      chrome.tabs.query({}, tabs => {
+        for (const tab of tabs) {
+          if (tab.id) {
+            chrome.tabs.sendMessage(tab.id, {
+              type: 'apply-video-sync',
+              data: msg.data
+            }).catch(() => {});
+          }
+        }
+      });
     }
-  });
+  };
 
-  socket.addEventListener('close', () => {
-    socket = null;
-    if (!config.connected) return;
-    statusState = { state: 'connecting', text: 'Bağlantı koptu, yeniden bağlanılıyor…' };
-    broadcastStatus();
-    reconnectTimer = setTimeout(connectSocket, 2500);
-  });
+  ws.onclose = () => {
+    ws = null;
+    if (currentConfig.active) {
+      updateBadge('connecting');
+      chrome.storage.local.set({ connState: 'reconnecting' });
+      scheduleReconnect();
+    } else {
+      updateBadge('disconnected');
+      chrome.storage.local.set({ connState: 'disconnected' });
+    }
+  };
 
-  socket.addEventListener('error', () => {
-    statusState = { state: 'error', text: 'Sunucuya ulaşılamadı' };
-    broadcastStatus();
-  });
+  ws.onerror = () => {};
 }
 
-chrome.storage.local.get(['watchSyncConfig'], res => {
-  if (res.watchSyncConfig) {
-    config = { ...config, ...res.watchSyncConfig };
-    if (config.connected && config.roomCode) {
-      connectSocket();
-    }
+function scheduleReconnect() {
+  clearTimeout(reconnectTimer);
+  if (!currentConfig.active) return;
+  reconnectTimer = setTimeout(connectWs, 3000);
+}
+
+function disconnectWs() {
+  clearTimeout(reconnectTimer);
+  if (ws) {
+    try { ws.close(); } catch {}
+    ws = null;
   }
+  updateBadge('disconnected');
+  chrome.storage.local.set({ connState: 'disconnected' });
+}
+
+chrome.storage.local.get(['serverUrl', 'roomId', 'userName', 'active'], data => {
+  currentConfig = {
+    serverUrl: normalizeServerUrl(data.serverUrl || ''),
+    roomId: data.roomId || '',
+    userName: data.userName || '',
+    active: Boolean(data.active)
+  };
+  if (currentConfig.active) connectWs();
 });
 
 chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
-  if (msg.type === 'get-state') {
-    sendResponse({ config, status: statusState });
-    return true;
-  }
-
   if (msg.type === 'connect-room') {
-    config = {
-      connected: true,
-      serverUrl: String(msg.serverUrl || 'http://localhost:3000').trim(),
-      roomCode: String(msg.roomCode || '').trim().toLowerCase(),
-      displayName: String(msg.displayName || 'Misafir').trim() || 'Misafir'
+    currentConfig = {
+      serverUrl: normalizeServerUrl(msg.serverUrl),
+      roomId: (msg.roomId || '').trim().toLowerCase(),
+      userName: (msg.userName || 'Misafir').trim(),
+      active: true
     };
-    chrome.storage.local.set({ watchSyncConfig: config });
-    connectSocket();
+    chrome.storage.local.set(currentConfig);
+    disconnectWs();
+    connectWs();
     sendResponse({ ok: true });
-    return true;
-  }
-
-  if (msg.type === 'disconnect-room') {
-    disconnectSocket();
+  } else if (msg.type === 'disconnect-room') {
+    currentConfig.active = false;
+    chrome.storage.local.set({ active: false });
+    disconnectWs();
     sendResponse({ ok: true });
-    return true;
-  }
-
-  if (msg.type === 'local-video-event') {
-    if (socket && socket.readyState === WebSocket.OPEN && config.connected) {
-      socket.send(JSON.stringify({
+  } else if (msg.type === 'video-event') {
+    if (ws && ws.readyState === WebSocket.OPEN && currentConfig.active) {
+      ws.send(JSON.stringify({
         type: 'video-sync',
-        name: config.displayName,
-        action: msg.action,
-        currentTime: msg.currentTime,
-        paused: msg.paused
+        roomId: currentConfig.roomId,
+        data: {
+          action: msg.action,
+          currentTime: msg.currentTime,
+          playbackRate: msg.playbackRate || 1,
+          name: currentConfig.userName || 'Partnerin',
+          url: sender.tab ? sender.tab.url : ''
+        }
       }));
     }
-    return false;
   }
 });

@@ -1,94 +1,106 @@
 (() => {
-  const attachedVideos = new WeakSet();
+  if (window.__sesOdasiSyncLoaded) return;
+  window.__sesOdasiSyncLoaded = true;
+
   let ignoreEventsUntil = 0;
-  let toastEl = null;
-  let toastTimer = null;
+  let lastSentAt = 0;
+  let trackedVideo = null;
 
   function showToast(text) {
-    if (!document.body) return;
-    if (!toastEl) {
-      toastEl = document.createElement('div');
-      Object.assign(toastEl.style, {
+    if (window.top !== window.self) return;
+    let toast = document.getElementById('ses-odasi-sync-toast');
+    if (!toast) {
+      toast = document.createElement('div');
+      toast.id = 'ses-odasi-sync-toast';
+      Object.assign(toast.style, {
         position: 'fixed',
-        top: '22px',
-        right: '22px',
+        top: '20px',
+        right: '20px',
         zIndex: '2147483647',
-        background: 'rgba(17, 18, 24, 0.92)',
-        color: '#b7ef75',
-        border: '1px solid rgba(183, 239, 117, 0.45)',
+        background: 'rgba(15, 23, 42, 0.92)',
+        color: '#f8fafc',
+        padding: '10px 16px',
         borderRadius: '10px',
-        padding: '10px 14px',
         fontFamily: 'system-ui, -apple-system, sans-serif',
         fontSize: '13px',
         fontWeight: '600',
-        boxShadow: '0 10px 30px rgba(0,0,0,0.45)',
-        pointerEvents: 'none',
-        transition: 'opacity 0.25s ease'
+        boxShadow: '0 8px 24px rgba(0,0,0,0.4)',
+        border: '1px solid rgba(163, 230, 53, 0.45)',
+        transition: 'opacity 0.25s ease',
+        pointerEvents: 'none'
       });
-      document.body.appendChild(toastEl);
+      document.body.appendChild(toast);
     }
-    toastEl.textContent = text;
-    toastEl.style.opacity = '1';
-    clearTimeout(toastTimer);
-    toastTimer = setTimeout(() => {
-      if (toastEl) toastEl.style.opacity = '0';
+    toast.textContent = text;
+    toast.style.opacity = '1';
+    clearTimeout(toast._hideTimer);
+    toast._hideTimer = setTimeout(() => {
+      toast.style.opacity = '0';
     }, 2600);
   }
 
   function findPrimaryVideo() {
-    const videos = [...document.querySelectorAll('video')].filter(v => v.readyState > 0 || v.src || v.currentSrc);
+    const videos = Array.from(document.querySelectorAll('video'));
     if (!videos.length) return null;
-    videos.sort((a, b) => (b.clientWidth * b.clientHeight) - (a.clientWidth * a.clientHeight));
+    videos.sort((a, b) => (b.videoWidth * b.videoHeight) - (a.videoWidth * a.videoHeight));
     return videos[0];
   }
 
-  function emitLocalEvent(action, video) {
+  function sendVideoEvent(action, video) {
     if (Date.now() < ignoreEventsUntil) return;
+    const now = Date.now();
+    if (action === 'seek' && now - lastSentAt < 350) return;
+    lastSentAt = now;
+
     chrome.runtime.sendMessage({
-      type: 'local-video-event',
+      type: 'video-event',
       action,
       currentTime: video.currentTime,
-      paused: video.paused
+      playbackRate: video.playbackRate
     }).catch(() => {});
   }
 
-  function attachVideo(video) {
-    if (attachedVideos.has(video)) return;
-    attachedVideos.add(video);
+  function attachVideoListeners(video) {
+    if (!video || video.__sesOdasiBound) return;
+    video.__sesOdasiBound = true;
+    trackedVideo = video;
 
-    video.addEventListener('play', () => emitLocalEvent('play', video));
-    video.addEventListener('pause', () => emitLocalEvent('pause', video));
-    video.addEventListener('seeked', () => emitLocalEvent('seek', video));
+    video.addEventListener('play', () => sendVideoEvent('play', video));
+    video.addEventListener('pause', () => sendVideoEvent('pause', video));
+    video.addEventListener('seeked', () => sendVideoEvent('seek', video));
   }
 
-  function scanVideos() {
-    document.querySelectorAll('video').forEach(attachVideo);
-  }
-
-  const observer = new MutationObserver(scanVideos);
-  if (document.documentElement) {
-    observer.observe(document.documentElement, { childList: true, subtree: true });
-  }
-  scanVideos();
+  setInterval(() => {
+    const v = findPrimaryVideo();
+    if (v && v !== trackedVideo) {
+      attachVideoListeners(v);
+    }
+  }, 1500);
 
   chrome.runtime.onMessage.addListener(msg => {
     if (msg.type !== 'apply-video-sync' || !msg.data) return;
 
-    const video = findPrimaryVideo();
-    if (!video) return;
-
     const { action, currentTime, name } = msg.data;
-    ignoreEventsUntil = Date.now() + 900;
+    ignoreEventsUntil = Date.now() + 1400;
 
-    if (Math.abs(video.currentTime - currentTime) > 0.6) {
-      try { video.currentTime = currentTime; } catch {}
+    if (location.hostname.includes('netflix.com')) {
+      window.postMessage({ source: 'SES_ODASI_EXT', action, currentTime }, '*');
+    } else {
+      const video = findPrimaryVideo();
+      if (!video) return;
+      if (Math.abs(video.currentTime - currentTime) > 0.6) {
+        try { video.currentTime = currentTime; } catch {}
+      }
+      if (action === 'play') {
+        video.play().catch(() => {});
+      } else if (action === 'pause') {
+        video.pause();
+      }
     }
 
     if (action === 'play') {
-      video.play().catch(() => {});
       showToast(`▶ ${name || 'Partnerin'} oynattı`);
     } else if (action === 'pause') {
-      video.pause();
       showToast(`⏸ ${name || 'Partnerin'} duraklattı`);
     } else if (action === 'seek') {
       const m = Math.floor(currentTime / 60);

@@ -1,112 +1,107 @@
-<!doctype html>
+<!DOCTYPE html>
 <html lang="tr">
 <head>
-  <meta charset="utf-8">
-  <title>Ses Odası Watch Sync</title>
+  <meta charset="UTF-8" />
   <style>
-    * { box-sizing: border-box; }
     body {
+      width: 310px;
       margin: 0;
-      width: 300px;
       padding: 16px;
-      background: #111218;
-      color: #f5f4f1;
+      background: #0f172a;
+      color: #f8fafc;
       font-family: system-ui, -apple-system, sans-serif;
     }
-    .header {
+    h1 {
+      font-size: 15px;
+      margin: 0 0 12px 0;
       display: flex;
       align-items: center;
       gap: 8px;
-      font-weight: 700;
-      font-size: 15px;
-      margin-bottom: 12px;
-    }
-    .badge {
-      width: 22px;
-      height: 22px;
-      border-radius: 6px;
-      background: #b7ef75;
-      color: #161b11;
-      display: grid;
-      place-items: center;
-      font-size: 13px;
+      color: #a3e635;
     }
     label {
       display: block;
       font-size: 11px;
-      color: #9e9fab;
-      margin: 10px 0 5px;
+      color: #94a3b8;
+      margin-bottom: 4px;
+      margin-top: 10px;
     }
     input {
       width: 100%;
-      height: 36px;
+      box-sizing: border-box;
+      padding: 8px 10px;
       border-radius: 8px;
-      border: 1px solid #2e303c;
-      background: #191a22;
-      color: #fff;
-      padding: 0 10px;
+      border: 1px solid #334155;
+      background: #1e293b;
+      color: #f8fafc;
       font-size: 13px;
       outline: none;
     }
-    input:focus { border-color: #b7ef75; }
-    .btn-row {
+    input:focus {
+      border-color: #a3e635;
+    }
+    .row {
       display: flex;
       gap: 8px;
       margin-top: 14px;
     }
     button {
       flex: 1;
-      height: 38px;
+      padding: 9px;
+      border: none;
       border-radius: 8px;
-      border: 0;
-      font-weight: 700;
-      font-size: 12px;
+      font-weight: 600;
+      font-size: 13px;
       cursor: pointer;
     }
-    #connect-btn { background: #b7ef75; color: #192012; }
-    #disconnect-btn { background: #2d2024; color: #f08f98; border: 1px solid #f08f9833; }
+    #connectBtn {
+      background: #a3e635;
+      color: #0f172a;
+    }
+    #disconnectBtn {
+      background: #334155;
+      color: #f8fafc;
+    }
     .status {
       margin-top: 12px;
       padding: 8px 10px;
       border-radius: 8px;
-      background: #191a22;
-      font-size: 11px;
-      color: #a4a5b2;
+      background: #1e293b;
+      font-size: 12px;
       display: flex;
       align-items: center;
-      gap: 7px;
+      gap: 8px;
     }
     .dot {
       width: 8px;
       height: 8px;
       border-radius: 50%;
-      background: #6e707d;
+      background: #64748b;
     }
-    .dot.connected { background: #b7ef75; box-shadow: 0 0 8px #b7ef75; }
-    .dot.connecting { background: #ffd166; }
-    .dot.error { background: #f08f98; }
+    .dot.connected { background: #10b981; }
+    .dot.connecting { background: #f59e0b; }
   </style>
 </head>
 <body>
-  <div class="header"><span class="badge">🎬</span> Birlikte Dizi İzle</div>
+  <h1>🎬 Birlikte Dizi İzle</h1>
 
-  <label for="server-url">Ses Odası Sunucu Adresi</label>
-  <input id="server-url" placeholder="https://ses-odasi.onrender.com">
+  <label>Ses Odası Sunucu Adresi veya Oda Linki</label>
+  <input id="serverUrl" type="text" placeholder="https://ses-odasi.onrender.com" />
 
-  <label for="room-code">Oda Kodu</label>
-  <input id="room-code" maxlength="6" placeholder="ör. a7k2pz">
+  <label>Oda Kodu</label>
+  <input id="roomId" type="text" placeholder="efyxr2" />
 
-  <label for="display-name">Adın (Bildirimde görünür)</label>
-  <input id="display-name" maxlength="24" placeholder="ör. Eren">
+  <label>Adın (Bildirimde görünür)</label>
+  <input id="userName" type="text" placeholder="Eren" />
 
-  <div class="btn-row">
-    <button id="connect-btn" type="button">Odaya Bağlan</button>
-    <button id="disconnect-btn" type="button">Durdur</button>
+  <div class="row">
+    <button id="connectBtn">Odaya Bağlan</button>
+    <button id="disconnectBtn">Durdur</button>
   </div>
 
   <div class="status">
-    <span id="status-dot" class="dot"></span>
-    <span id="status-text">Bağlı değil</span>
+    <span id="statusDot" class="dot"></span>
+    <span id="statusText">Bağlı değil</span>
   </div>
 
   <script src="popup.js"></script>
