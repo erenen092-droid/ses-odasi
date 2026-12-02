@@ -49,7 +49,7 @@
     if (Date.now() < ignoreEventsUntil) return;
     if (!video || !Number.isFinite(video.currentTime)) return;
     const now = Date.now();
-    if (action === 'seek' && now - lastSentAt < 350) return;
+    if (action === 'seek' && now - lastSentAt < 400) return;
     lastSentAt = now;
 
     chrome.runtime.sendMessage({
@@ -78,9 +78,10 @@
     if (msg.type !== 'apply-video-sync' || !msg.data) return;
 
     const { action, currentTime, name } = msg.data;
-    ignoreEventsUntil = Date.now() + 1500;
+    const isNetflix = location.hostname.includes('netflix.com');
+    ignoreEventsUntil = Date.now() + (isNetflix ? 3000 : 1600);
 
-    if (location.hostname.includes('netflix.com')) {
+    if (isNetflix) {
       window.postMessage({ source: 'SES_ODASI_EXT', action, currentTime }, '*');
     } else {
       const video = findPrimaryVideo();

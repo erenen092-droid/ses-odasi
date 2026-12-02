@@ -1,12 +1,18 @@
 (() => {
   function getNetflixPlayer() {
     try {
-      const videoPlayer = window.netflix?.appContext?.state?.playerApp?.getAPI()?.videoPlayer;
+      const api = window.netflix?.appContext?.state?.playerApp?.getAPI?.();
+      const videoPlayer = api?.videoPlayer;
       if (!videoPlayer) return null;
       const sessionIds = videoPlayer.getAllPlayerSessionIds();
       if (!sessionIds || !sessionIds.length) return null;
-      const watchId = sessionIds.find(id => id.includes('watch')) || sessionIds[0];
-      return videoPlayer.getVideoPlayerBySessionId(watchId);
+      for (let i = sessionIds.length - 1; i >= 0; i--) {
+        const p = videoPlayer.getVideoPlayerBySessionId(sessionIds[i]);
+        if (p && typeof p.getCurrentTime === 'function' && p.getDuration() > 0) {
+          return p;
+        }
+      }
+      return videoPlayer.getVideoPlayerBySessionId(sessionIds[0]);
     } catch {
       return null;
     }
@@ -21,13 +27,18 @@
     try {
       const targetMs = Math.round(Number(currentTime) * 1000);
       const currentMs = player.getCurrentTime();
-      if (Number.isFinite(targetMs) && Math.abs(currentMs - targetMs) > 750) {
-        player.seek(targetMs);
-      }
-      if (action === 'play') {
-        if (player.isPaused()) player.play();
-      } else if (action === 'pause') {
-        if (!player.isPaused()) player.pause();
+      const needsSeek = Number.isFinite(targetMs) && Math.abs(currentMs - targetMs) > 900;
+
+      if (action === 'pause') {
+        if (needsSeek) player.seek(targetMs);
+        player.pause();
+      } else if (action === 'play') {
+        if (needsSeek) player.seek(targetMs);
+        setTimeout(() => {
+          try { player.play(); } catch {}
+        }, needsSeek ? 150 : 0);
+      } else if (action === 'seek') {
+        if (needsSeek) player.seek(targetMs);
       }
     } catch {}
   });

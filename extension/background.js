@@ -14,15 +14,10 @@ function normalizeServerUrl(rawUrl) {
   }
 }
 
-function buildWsUrl(serverUrl, roomId, userName) {
+function buildWsUrl(serverUrl) {
   const clean = normalizeServerUrl(serverUrl);
   const wsBase = clean.replace(/^http:\/\//i, 'ws://').replace(/^https:\/\//i, 'wss://');
-  const params = new URLSearchParams({
-    room: (roomId || '').trim().toLowerCase(),
-    name: (userName || 'Misafir').trim(),
-    client: 'extension'
-  });
-  return `${wsBase}/signal?${params.toString()}`;
+  return `${wsBase}/signal`;
 }
 
 function updateBadge(status) {
@@ -41,9 +36,7 @@ function startKeepAlive() {
   stopKeepAlive();
   pingTimer = setInterval(() => {
     if (ws && ws.readyState === WebSocket.OPEN) {
-      try {
-        ws.send(JSON.stringify({ type: 'ping' }));
-      } catch {}
+      try { ws.send(JSON.stringify({ type: 'ping' })); } catch {}
     }
   }, 20000);
 }
@@ -66,7 +59,7 @@ function connectWs() {
     return;
   }
 
-  const wsUrl = buildWsUrl(currentConfig.serverUrl, currentConfig.roomId, currentConfig.userName);
+  const wsUrl = buildWsUrl(currentConfig.serverUrl);
   updateBadge('connecting');
   chrome.storage.local.set({ connState: 'connecting' });
 
