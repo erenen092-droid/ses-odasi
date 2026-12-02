@@ -20,7 +20,7 @@ const server = http.createServer((req, res) => {
     res.writeHead(200, {
       'Content-Type': types[path.extname(file)] || 'application/octet-stream',
       'X-Content-Type-Options': 'nosniff',
-      'Permissions-Policy': 'microphone=(self), speaker-selection=(self)'
+      'Permissions-Policy': 'microphone=(self)'
     });
     res.end(data);
   });
