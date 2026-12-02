@@ -31,6 +31,9 @@ server.on('upgrade', (req, socket, head) => {
 function send(ws, payload) {
   if (ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify(payload));
 }
+function cleanName(value) {
+  return String(value || '').replace(/[\u0000-\u001f\u007f]/g, '').trim().slice(0, 24) || 'Misafir';
+}
 function removeFromRoom(ws) {
   if (!ws.room) return;
   const members = rooms.get(ws.room);
@@ -55,14 +58,18 @@ wss.on('connection', ws => {
       removeFromRoom(ws);
       const members = rooms.get(room) || new Set();
       if (members.size >= 8) return send(ws, { type: 'error', message: 'Bu oda dolu (en fazla 8 kişi).' });
-      const peers = [...members].map(peer => peer.id);
+      ws.name = cleanName(msg.name);
+      const peers = [...members].map(peer => ({ id: peer.id, name: peer.name }));
       members.add(ws); rooms.set(room, members); ws.room = room;
       send(ws, { type: 'joined', id: ws.id, peers });
-      for (const peer of members) if (peer !== ws) send(peer, { type: 'peer-joined', id: ws.id });
+      for (const peer of members) if (peer !== ws) send(peer, { type: 'peer-joined', id: ws.id, name: ws.name });
       return;
     }
     if (!ws.room) return;
-    if (['offer', 'answer', 'ice'].includes(msg.type) && typeof msg.to === 'string') {
+    if (msg.type === 'set-name') {
+      ws.name = cleanName(msg.name);
+      for (const peer of rooms.get(ws.room) || []) if (peer !== ws) send(peer, { type: 'peer-name', id: ws.id, name: ws.name });
+    } else if (['offer', 'answer', 'ice'].includes(msg.type) && typeof msg.to === 'string') {
       const peer = [...(rooms.get(ws.room) || [])].find(candidate => candidate.id === msg.to);
       if (peer) send(peer, { type: msg.type, from: ws.id, data: msg.data });
     } else if (msg.type === 'leave') removeFromRoom(ws);
