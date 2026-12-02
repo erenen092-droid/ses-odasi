@@ -8,3 +8,4 @@ Arkadaşlarınla davet bağlantısı üzerinden tarayıcıda sesli ve görüntü
 2. Proje klasöründe `npm install` çalıştır.
 3. `npm start` ile sunucuyu başlat (`http://localhost:3000`).
 4. `extension/` klasörünü Chrome/Brave/Edge üzerinden `chrome://extensions` > **Paketlenmemiş öğe yükle** ile tarayıcıya ekle.
+5. Tarayıcı üzerinden kullanmak isterseniz 'https://ses-odasi.onrender.com/'
