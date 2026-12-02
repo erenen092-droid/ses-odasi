@@ -177,7 +177,7 @@ wss.on('connection', ws => {
         ts: Date.now()
       };
       for (const peer of rooms.get(ws.room) || []) {
-        if (!peer.isExtension) send(peer, payload);
+        send(peer, payload);
       }
     } else if (msg.type === 'video-sync') {
       const action = ['play', 'pause', 'seek'].includes(msg.action) ? msg.action : null;
@@ -191,6 +191,7 @@ wss.on('connection', ws => {
         action,
         currentTime,
         paused: Boolean(msg.paused),
+        silent: Boolean(msg.silent),
         ts: Date.now()
       };
       for (const peer of rooms.get(ws.room) || []) {
