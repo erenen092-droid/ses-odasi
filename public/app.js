@@ -11,7 +11,6 @@ const peopleCount = document.querySelector('#people-count');
 const nameInput = document.querySelector('#display-name');
 const volumeSlider = document.querySelector('#volume-slider');
 const volumeValue = document.querySelector('#volume-value');
-const outputHelp = document.querySelector('#output-help');
 const retryMicButton = document.querySelector('#retry-mic');
 let roomCode = '';
 let roomJoinFailed = false;
@@ -19,7 +18,6 @@ let socket;
 let localStream;
 let muted = true;
 let audioContext;
-let selectedOutputId = '';
 let currentDisplayName = safeStorageGet('sesOdasiName') || 'Misafir';
 const storedVolume = Number(safeStorageGet('sesOdasiVolume') ?? 1);
 let masterVolume = Number.isFinite(storedVolume) ? Math.max(0, Math.min(1, storedVolume)) : 1;
@@ -73,7 +71,6 @@ function connect() {
   socket.addEventListener('error', () => { roomError.textContent = 'Sunucuya bağlanılamadı. Bağlantıyı yenileyip tekrar deneyin.'; });
 }
 async function requestMicrophone() {
-  try { if (navigator.audioSession) navigator.audioSession.type = 'play-and-record'; } catch { /* browser route hint is optional */ }
   if (!navigator.mediaDevices?.getUserMedia) {
     setStatus('Odaya katıldın · mikrofon için HTTPS gerekli');
     roomError.textContent = 'Mikrofon izni bu bağlantıda açılamıyor. HTTPS adresini kullan.';
@@ -181,11 +178,8 @@ async function attachRemoteAudio(id, stream) {
   }
   document.body.append(audio);
   remoteAudio.set(id, { audio, source, gain });
-  if (selectedOutputId && typeof audio.setSinkId === 'function') {
-    try { await audio.setSinkId(selectedOutputId); } catch { outputHelp.textContent = 'Seçilen ses çıkışı bu tarayıcıda kullanılamadı.'; }
-  }
   if (context?.state === 'suspended') await context.resume().catch(() => {});
-  audio.play().catch(() => { outputHelp.textContent = 'Sesi başlatmak için ekrana dokunup mikrofon düğmesine bas.'; });
+  audio.play().catch(() => { roomError.textContent = 'Sesi başlatmak için ekrana dokunup mikrofon düğmesine bas.'; });
 }
 function setMasterVolume(value) {
   masterVolume = Math.max(0, Math.min(1, Number(value) / 100));
@@ -194,45 +188,6 @@ function setMasterVolume(value) {
   for (const item of remoteAudio.values()) {
     if (item.gain) item.gain.gain.value = masterVolume;
     else item.audio.volume = masterVolume;
-  }
-}
-async function selectOutput() {
-  const mediaDevices = navigator.mediaDevices;
-  if (typeof mediaDevices?.selectAudioOutput !== 'function' || typeof HTMLAudioElement.prototype.setSinkId !== 'function') {
-    outputHelp.textContent = 'Bu tarayıcı ses çıkışı seçimini desteklemiyor. Ahize, hoparlör veya kulaklık için telefonun ses menüsünü kullan.';
-    return;
-  }
-  try {
-    const device = await mediaDevices.selectAudioOutput();
-    if (!device) return;
-    selectedOutputId = device.deviceId;
-    const audioItems = [...remoteAudio.values()];
-    await Promise.all(audioItems.map(item => item.audio.setSinkId(device.deviceId)));
-    const label = device.label || 'seçilen cihaz';
-    outputHelp.textContent = audioItems.length
-      ? `Ses çıkışı: ${label}`
-      : `${label} seçildi; arkadaşın bağlanınca ses oraya yönlendirilecek.`;
-  } catch (error) {
-    outputHelp.textContent = error.name === 'NotAllowedError' ? 'Cihaz seçimine izin verilmedi.' : 'Ses çıkışı seçilemedi. Telefonun ses menüsünü kullanmayı dene.';
-  }
-}
-function setAudioRoute(route) {
-  const audioSession = navigator.audioSession;
-  if (!audioSession) {
-    outputHelp.textContent = 'Bu tarayıcı rota seçimini desteklemiyor. Hoparlör veya ahizeyi telefonun ses menüsünden seç.';
-    return;
-  }
-  try {
-    const requestedType = route === 'earpiece' ? 'play-and-record' : 'playback';
-    audioSession.type = requestedType;
-    if (audioSession.type !== requestedType) throw new Error('Route was not applied');
-    document.querySelector('#earpiece-route').setAttribute('aria-pressed', String(route === 'earpiece'));
-    document.querySelector('#speaker-route').setAttribute('aria-pressed', String(route === 'speaker'));
-    outputHelp.textContent = route === 'earpiece'
-      ? 'Ahize rotası istendi; gerçek çıkışı telefon ve tarayıcı belirler.'
-      : 'Hoparlör rotası istendi; gerçek çıkışı telefon ve tarayıcı belirler.';
-  } catch {
-    outputHelp.textContent = 'Bu cihaz rota değişikliğini kabul etmedi. Telefonun ses menüsünü kullan.';
   }
 }
 async function handleMessage(msg) {
@@ -312,7 +267,7 @@ function leaveRoom() {
   document.querySelectorAll('audio[id^="audio-"]').forEach(audio => audio.remove());
   localStream?.getTracks().forEach(track => track.stop()); localStream = null;
   if (audioContext && audioContext.state !== 'closed') audioContext.close().catch(() => {});
-  audioContext = null; selectedOutputId = '';
+  audioContext = null;
   history.pushState({}, '', '/'); roomView.classList.add('hidden'); home.classList.remove('hidden');
   people.querySelectorAll('.person-card:not(.self-card)').forEach(card => card.remove());
   document.querySelector('.self-card .person-state').textContent = 'Mikrofon hazırlanıyor';
@@ -345,9 +300,6 @@ setMasterVolume(volumeSlider.value);
 document.querySelector('.self-card .person-name').textContent = currentDisplayName;
 document.querySelector('.self-card .avatar').textContent = currentDisplayName[0].toLocaleUpperCase('tr-TR');
 volumeSlider.addEventListener('input', event => { setMasterVolume(event.target.value); ensureAudioContext(); });
-document.querySelector('#output-select').addEventListener('click', selectOutput);
-document.querySelector('#earpiece-route').addEventListener('click', () => setAudioRoute('earpiece'));
-document.querySelector('#speaker-route').addEventListener('click', () => setAudioRoute('speaker'));
 document.querySelector('#leave-room').addEventListener('click', leaveRoom);
 window.addEventListener('popstate', () => { if (roomView.classList.contains('hidden')) return; leaveRoom(); });
 const initialRoom = new URLSearchParams(location.search).get('room');
