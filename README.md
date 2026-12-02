@@ -9,14 +9,12 @@ Arkadaşlarınla davet bağlantısı üzerinden tarayıcıda sesli konuşmak iç
 3. `npm start` ile sunucuyu başlat.
 4. `http://localhost:3000` adresini aç.
 
-Mikrofon erişimi yerel kullanımda `localhost` üzerinde çalışır. İnternete açarken HTTPS destekleyen bir sunucuya dağıtım gerekir; WebSocket bağlantısı HTTPS üzerinde otomatik olarak güvenli moda geçer.
+## Özellikler
 
-## İnternete yayımlama (Render)
-
-Projede `render.yaml` hazır. Render, GitHub deposundan bu dosyayı okuyarak Frankfurt bölgesinde ücretsiz bir Node web servisi oluşturabilir.
-
-1. Projeyi GitHub'da yeni bir depoya yükle.
-2. Render'da **New → Blueprint** seçeneğinden GitHub deposunu bağla.
-3. `ses-odasi` servisini incele ve ücretsiz planla oluştur.
-4. Yayın tamamlanınca Render'ın verdiği `https://...onrender.com` adresini arkadaşlarınla paylaş.
-5. Mobil veri (4.5G/5G) üzerinden sorunsuz bağlantı için Render'da **Environment** sekmesine ücretsiz bir TURN servisi (örneğin Metered.ca) bilgilerini `TURN_URL`, `TURN_USERNAME` ve `TURN_CREDENTIAL` olarak ekle.
+- WebRTC ile doğrudan tarayıcılar arası düşük gecikmeli sesli sohbet
+- Konuşma algılama (Voice Activity Detection) ve yeşil konuşma halkası
+- Susturma durumu senkronizasyonu ve kişi bazlı ses seviyesi kontrolü
+- Web Audio API ile bildirim sesleri ve canlı mikrofon testi (loopback)
+- Bağlantı koptuğunda otomatik yeniden bağlanma (auto-reconnect)
+- Masaüstü tarayıcılarda ses giriş/çıkış cihazı seçimi ve klavye kısayolları (`M` veya `Space`)
+- Oda içi hızlı mesaj/bağlantı paylaşımı

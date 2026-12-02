@@ -77,6 +77,10 @@ function cleanName(value) {
   return String(value || '').replace(/[\u0000-\u001f\u007f]/g, '').trim().slice(0, 24) || 'Misafir';
 }
 
+function cleanChat(value) {
+  return String(value || '').replace(/[\u0000-\u001f\u007f]/g, '').trim().slice(0, 280);
+}
+
 function removeFromRoom(ws) {
   if (!ws.room) return;
   const members = rooms.get(ws.room);
@@ -91,6 +95,7 @@ function removeFromRoom(ws) {
 wss.on('connection', ws => {
   ws.id = Math.random().toString(36).slice(2, 10);
   ws.isAlive = true;
+  ws.muted = true;
   ws.on('pong', () => { ws.isAlive = true; });
 
   ws.on('message', raw => {
@@ -108,13 +113,25 @@ wss.on('connection', ws => {
         return send(ws, { type: 'error', message: 'Bu oda dolu (en fazla 8 kişi).' });
       }
       ws.name = cleanName(msg.name);
-      const peers = [...members].map(peer => ({ id: peer.id, name: peer.name }));
+      ws.muted = Boolean(msg.muted ?? true);
+      const peers = [...members].map(peer => ({
+        id: peer.id,
+        name: peer.name,
+        muted: Boolean(peer.muted)
+      }));
       members.add(ws);
       rooms.set(room, members);
       ws.room = room;
       send(ws, { type: 'joined', id: ws.id, peers });
       for (const peer of members) {
-        if (peer !== ws) send(peer, { type: 'peer-joined', id: ws.id, name: ws.name });
+        if (peer !== ws) {
+          send(peer, {
+            type: 'peer-joined',
+            id: ws.id,
+            name: ws.name,
+            muted: ws.muted
+          });
+        }
       }
       return;
     }
@@ -126,6 +143,22 @@ wss.on('connection', ws => {
       for (const peer of rooms.get(ws.room) || []) {
         if (peer !== ws) send(peer, { type: 'peer-name', id: ws.id, name: ws.name });
       }
+    } else if (msg.type === 'mute-state') {
+      ws.muted = Boolean(msg.muted);
+      for (const peer of rooms.get(ws.room) || []) {
+        if (peer !== ws) send(peer, { type: 'peer-mute', id: ws.id, muted: ws.muted });
+      }
+    } else if (msg.type === 'chat') {
+      const text = cleanChat(msg.text);
+      if (!text) return;
+      const payload = {
+        type: 'chat',
+        id: ws.id,
+        name: ws.name,
+        text,
+        ts: Date.now()
+      };
+      for (const peer of rooms.get(ws.room) || []) send(peer, payload);
     } else if (['offer', 'answer', 'ice'].includes(msg.type) && typeof msg.to === 'string') {
       const peer = [...(rooms.get(ws.room) || [])].find(candidate => candidate.id === msg.to);
       if (peer) send(peer, { type: msg.type, from: ws.id, data: msg.data });
