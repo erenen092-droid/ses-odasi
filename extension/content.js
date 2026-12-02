@@ -4,7 +4,6 @@
 
   let ignoreEventsUntil = 0;
   let lastSentAt = 0;
-  let lastSentKey = '';
 
   function showToast(text) {
     if (window.top !== window.self) return;
@@ -55,11 +54,8 @@
     if (Date.now() < ignoreEventsUntil) return;
     if (!video || !Number.isFinite(video.currentTime)) return;
     const now = Date.now();
-    const key = `${action}:${Math.round(video.currentTime)}`;
-    if (now - lastSentAt < 450 && lastSentKey === key) return;
-    if (action === 'seek' && now - lastSentAt < 450) return;
+    if (action === 'seek' && now - lastSentAt < 400) return;
     lastSentAt = now;
-    lastSentKey = key;
 
     chrome.runtime.sendMessage({
       type: 'video-event',
@@ -88,7 +84,7 @@
 
     const { action, currentTime, paused, name } = msg.data;
     const isNetflix = location.hostname.includes('netflix.com');
-    ignoreEventsUntil = Date.now() + (isNetflix ? 3200 : 2000);
+    ignoreEventsUntil = Date.now() + (isNetflix ? 3000 : 1600);
 
     if (isNetflix) {
       window.postMessage({ source: 'SES_ODASI_EXT', action, currentTime, paused }, '*');

@@ -1,6 +1,6 @@
 # Ses Odası
 
-Arkadaşlarınla davet bağlantısı üzerinden tarayıcıda sesli konuşmak, ekran paylaşmak ve dizi/film oynatımını senkronize etmek için web uygulaması + tarayıcı eklentisi.
+Arkadaşlarınla davet bağlantısı üzerinden tarayıcıda sesli konuşmak ve dizi/film oynatımını senkronize etmek için web uygulaması + tarayıcı eklentisi.
 
 ## Yerel kullanım
 

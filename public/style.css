@@ -132,18 +132,6 @@ footer{height:62px;border-top:1px solid #ffffff12;display:flex;align-items:cente
 .footer-right i{font-style:normal;color:var(--accent);padding:0 5px}
 .hidden{display:none!important}
 
-.screen-stage{display:grid;grid-template-columns:repeat(auto-fit,minmax(280px,1fr));gap:14px;padding:18px 20px 0}
-.screen-card{background:#14151c;border:1px solid #ffffff14;border-radius:12px;overflow:hidden;display:flex;flex-direction:column}
-.screen-card.self-screen-card{border-color:#b7ef7544}
-.screen-card-head{height:38px;padding:0 12px;background:#1b1c26;border-bottom:1px solid #ffffff0d;display:flex;align-items:center;justify-content:space-between;gap:10px}
-.screen-card-title{font-size:11px;font-weight:600;color:#e6e6ee;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.screen-fs-btn,.screen-stop-btn{border:1px solid #ffffff16;background:#262733;color:#e8e8eb;border-radius:6px;padding:4px 9px;font:600 10px "DM Sans";cursor:pointer;white-space:nowrap}
-.screen-stop-btn{background:#312126;color:#f08f98;border-color:#f08f9844}
-.screen-video{width:100%;aspect-ratio:16/9;background:#0d0e13;display:block;object-fit:contain}
-.screen-btn{background:#272936;color:#e8e8eb;border:1px solid #ffffff16}
-.screen-btn.sharing{background:#b7ef75;color:#1b2115;border:0}
-.person-card.is-sharing{border-color:#7cc4ff55;background:#7cc4ff0a}
-
 @media(max-width:780px){
   .shell{padding:0 24px}
   .hero-view{grid-template-columns:1fr;padding:53px 0 34px;gap:0}
@@ -162,7 +150,7 @@ footer{height:62px;border-top:1px solid #ffffff12;display:flex;align-items:cente
   .people{padding:20px 14px;gap:12px}
   .person-card{width:104px}
   .room-controls{align-items:flex-start;flex-direction:column}
-  .control-buttons{width:100%;flex-wrap:wrap}
+  .control-buttons{width:100%}
   .control-btn,.leave-btn{justify-content:center;flex:1}
   footer{font-size:9px}
   .footer-right{font-size:8px}

@@ -54,7 +54,7 @@ const server = http.createServer((req, res) => {
     res.writeHead(200, {
       'Content-Type': types[path.extname(file)] || 'application/octet-stream',
       'X-Content-Type-Options': 'nosniff',
-      'Permissions-Policy': 'microphone=(self), display-capture=(self)'
+      'Permissions-Policy': 'microphone=(self)'
     });
     res.end(data);
   });
@@ -100,17 +100,12 @@ wss.on('connection', ws => {
   ws.id = Math.random().toString(36).slice(2, 10);
   ws.isAlive = true;
   ws.muted = true;
-  ws.screenSharing = false;
   ws.isExtension = false;
   ws.on('pong', () => { ws.isAlive = true; });
 
   ws.on('message', raw => {
     let msg;
     try { msg = JSON.parse(raw.toString()); } catch { return; }
-
-    if (msg.type === 'ping' || msg.type === 'keepalive') {
-      return;
-    }
 
     if (msg.type === 'join') {
       const room = String(msg.room || '').toLowerCase();
@@ -128,13 +123,11 @@ wss.on('connection', ws => {
 
       ws.name = cleanName(msg.name);
       ws.muted = Boolean(msg.muted ?? true);
-      ws.screenSharing = Boolean(msg.screenSharing ?? false);
 
       const peers = voiceMembers.map(peer => ({
         id: peer.id,
         name: peer.name,
-        muted: Boolean(peer.muted),
-        screenSharing: Boolean(peer.screenSharing)
+        muted: Boolean(peer.muted)
       }));
 
       members.add(ws);
@@ -149,8 +142,7 @@ wss.on('connection', ws => {
               type: 'peer-joined',
               id: ws.id,
               name: ws.name,
-              muted: ws.muted,
-              screenSharing: ws.screenSharing
+              muted: ws.muted
             });
           }
         }
@@ -172,18 +164,6 @@ wss.on('connection', ws => {
       for (const peer of rooms.get(ws.room) || []) {
         if (peer !== ws && !peer.isExtension) {
           send(peer, { type: 'peer-mute', id: ws.id, muted: ws.muted });
-        }
-      }
-    } else if (msg.type === 'screen-share-state') {
-      ws.screenSharing = Boolean(msg.sharing);
-      for (const peer of rooms.get(ws.room) || []) {
-        if (peer !== ws && !peer.isExtension) {
-          send(peer, {
-            type: 'screen-share-state',
-            id: ws.id,
-            name: ws.name,
-            sharing: ws.screenSharing
-          });
         }
       }
     } else if (msg.type === 'chat') {
@@ -217,13 +197,8 @@ wss.on('connection', ws => {
       for (const peer of rooms.get(ws.room) || []) {
         if (peer !== ws) send(peer, payload);
       }
-    } else if (
-      ['offer', 'answer', 'ice', 'screen-offer', 'screen-answer', 'screen-ice'].includes(msg.type) &&
-      typeof msg.to === 'string'
-    ) {
-      const peer = [...(rooms.get(ws.room) || [])].find(
-        candidate => candidate.id === msg.to && !candidate.isExtension
-      );
+    } else if (['offer', 'answer', 'ice'].includes(msg.type) && typeof msg.to === 'string') {
+      const peer = [...(rooms.get(ws.room) || [])].find(candidate => candidate.id === msg.to && !candidate.isExtension);
       if (peer) send(peer, { type: msg.type, from: ws.id, data: msg.data });
     } else if (msg.type === 'leave') {
       removeFromRoom(ws);

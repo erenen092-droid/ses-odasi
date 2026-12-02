@@ -4,8 +4,6 @@ const homeError = document.querySelector('#home-error');
 const roomError = document.querySelector('#room-error');
 const codeInput = document.querySelector('#room-code');
 const people = document.querySelector('#people');
-const screenStage = document.querySelector('#screen-stage');
-const screenButton = document.querySelector('#screen-toggle');
 const micButton = document.querySelector('#mic-toggle');
 const statusText = document.querySelector('#connection-status');
 const roomLabel = document.querySelector('#room-label');
@@ -31,8 +29,6 @@ let reconnectAttempts = 0;
 let myId = '';
 let socket;
 let localStream = null;
-let screenStream = null;
-let isSharingScreen = false;
 let micRequestPromise = null;
 let muted = true;
 let selectedMicId = '';
@@ -55,19 +51,11 @@ const storedVolume = Number(safeStorageGet('sesOdasiVolume') ?? 1);
 let masterVolume = Number.isFinite(storedVolume) ? Math.max(0, Math.min(1, storedVolume)) : 1;
 
 const peers = new Map();
-const makingOffer = new Map();
-const ignoreOffer = new Map();
-const isSettingRemoteAnswerPending = new Map();
-const screenSenders = new Map();
-const screenReceivers = new Map();
-const pendingScreenIce = new Map();
 const peerNames = new Map();
 const peerMutes = new Map();
-const peerScreenSharing = new Map();
 const peerVolumes = new Map();
 const pendingCandidates = new Map();
 const remoteAudio = new Map();
-const remoteScreenAudio = new Map();
 
 const USER_COLORS = [
   { text: '#b7ef75', avatarBg: '#5a733b' },
@@ -192,7 +180,7 @@ function startVadMonitor(key, stream, getCard, isSelf = false) {
           speaking = false;
           card.classList.remove('is-speaking');
           const st = card.querySelector('.person-state');
-          if (st && localStream) st.textContent = isSharingScreen ? 'Ekran paylaşıyor' : 'Mikrofon kapalı';
+          if (st && localStream) st.textContent = 'Mikrofon kapalı';
         }
         return;
       }
@@ -216,14 +204,7 @@ function startVadMonitor(key, stream, getCard, isSelf = false) {
           speaking = false;
           card.classList.remove('is-speaking');
           const st = card.querySelector('.person-state');
-          if (st) {
-            if (isSelf) {
-              st.textContent = isSharingScreen ? 'Ekran paylaşıyor' : 'Sohbette';
-            } else {
-              const peerId = card.dataset.peer;
-              st.textContent = peerScreenSharing.get(peerId) ? 'Ekran paylaşıyor' : 'Sohbette';
-            }
-          }
+          if (st) st.textContent = 'Sohbette';
         }
       }
     }, 90);
@@ -290,310 +271,6 @@ async function loadIceConfig() {
   } catch {}
 }
 
-function updateScreenStageVisibility() {
-  const hasCards = screenStage.querySelectorAll('.screen-card').length > 0;
-  screenStage.classList.toggle('hidden', !hasCards);
-}
-
-function cleanupRemoteScreen(peerId) {
-  const rPc = screenReceivers.get(peerId);
-  if (rPc) {
-    rPc.close();
-    screenReceivers.delete(peerId);
-  }
-  pendingScreenIce.delete(peerId);
-
-  const screenAudio = remoteScreenAudio.get(peerId);
-  if (screenAudio) {
-    screenAudio.pause();
-    screenAudio.srcObject = null;
-    screenAudio.remove();
-    remoteScreenAudio.delete(peerId);
-  }
-  const card = screenStage.querySelector(`[data-screen-peer="${peerId}"]`);
-  if (card) {
-    const vid = card.querySelector('.screen-video');
-    if (vid) {
-      vid.pause();
-      vid.srcObject = null;
-    }
-    card.remove();
-  }
-  updateScreenStageVisibility();
-}
-
-function attachRemoteScreenStream(peerId, stream) {
-  const existingCard = screenStage.querySelector(`[data-screen-peer="${peerId}"]`);
-  const videoTrack = stream.getVideoTracks()[0];
-  const audioTrack = stream.getAudioTracks()[0];
-
-  if (audioTrack) {
-    const prev = remoteScreenAudio.get(peerId);
-    if (prev) {
-      prev.pause();
-      prev.srcObject = null;
-      prev.remove();
-    }
-    const audio = document.createElement('audio');
-    audio.id = `screen-audio-${peerId}`;
-    audio.autoplay = true;
-    audio.playsInline = true;
-    audio.srcObject = new MediaStream([audioTrack]);
-    if (selectedSpeakerId && typeof audio.setSinkId === 'function') {
-      audio.setSinkId(selectedSpeakerId).catch(() => {});
-    }
-    const pVol = peerVolumes.get(peerId) ?? 1;
-    audio.volume = Math.max(0, Math.min(1, masterVolume * pVol));
-    document.body.append(audio);
-    remoteScreenAudio.set(peerId, audio);
-    audio.play().catch(() => {});
-  }
-
-  if (!videoTrack) return;
-
-  if (existingCard) {
-    const vid = existingCard.querySelector('.screen-video');
-    if (vid) {
-      vid.srcObject = stream;
-      vid.play().catch(() => {});
-    }
-    return;
-  }
-
-  const name = nameFor(peerId, peerNames.get(peerId));
-  const card = document.createElement('div');
-  card.className = 'screen-card';
-  card.dataset.screenPeer = peerId;
-
-  const head = document.createElement('div');
-  head.className = 'screen-card-head';
-
-  const title = document.createElement('span');
-  title.className = 'screen-card-title';
-  title.textContent = `🖥 ${name} ekran paylaşıyor`;
-
-  const fsBtn = document.createElement('button');
-  fsBtn.type = 'button';
-  fsBtn.className = 'screen-fs-btn';
-  fsBtn.textContent = 'Tam ekran';
-
-  const video = document.createElement('video');
-  video.className = 'screen-video';
-  video.autoplay = true;
-  video.playsInline = true;
-  video.srcObject = stream;
-
-  fsBtn.addEventListener('click', () => {
-    const target = video.requestFullscreen ? video : card;
-    target.requestFullscreen?.().catch(() => {});
-  });
-
-  videoTrack.addEventListener('ended', () => {
-    cleanupRemoteScreen(peerId);
-  }, { once: true });
-
-  head.append(title, fsBtn);
-  card.append(head, video);
-  screenStage.append(card);
-  updateScreenStageVisibility();
-  video.play().catch(() => {});
-}
-
-async function createScreenSenderToPeer(peerId) {
-  if (!isSharingScreen || !screenStream) return;
-  screenSenders.get(peerId)?.close();
-
-  const pc = new RTCPeerConnection(iceConfig);
-  for (const track of screenStream.getTracks()) {
-    pc.addTrack(track, screenStream);
-  }
-
-  pc.onicecandidate = event => {
-    if (event.candidate) {
-      send({ type: 'screen-ice', to: peerId, data: event.candidate });
-    }
-  };
-
-  screenSenders.set(peerId, pc);
-
-  try {
-    const offer = await pc.createOffer();
-    await pc.setLocalDescription(offer);
-    send({ type: 'screen-offer', to: peerId, data: pc.localDescription });
-  } catch {
-    roomError.textContent = 'Ekran yayını başlatılamadı.';
-  }
-}
-
-async function handleScreenOffer(fromId, offer) {
-  applyPeerScreenUI(fromId, true);
-  screenReceivers.get(fromId)?.close();
-  const pc = new RTCPeerConnection(iceConfig);
-  const incomingStream = new MediaStream();
-
-  pc.ontrack = event => {
-    incomingStream.addTrack(event.track);
-    attachRemoteScreenStream(fromId, incomingStream);
-  };
-
-  pc.onicecandidate = event => {
-    if (event.candidate) {
-      send({ type: 'screen-ice', to: fromId, data: event.candidate });
-    }
-  };
-
-  screenReceivers.set(fromId, pc);
-
-  try {
-    await pc.setRemoteDescription(offer);
-    for (const c of pendingScreenIce.get(fromId) || []) {
-      try { await pc.addIceCandidate(c); } catch {}
-    }
-    pendingScreenIce.delete(fromId);
-
-    const answer = await pc.createAnswer();
-    await pc.setLocalDescription(answer);
-    send({ type: 'screen-answer', to: fromId, data: pc.localDescription });
-  } catch {}
-}
-
-function renderSelfScreenCard() {
-  const prevSelf = screenStage.querySelector('[data-screen-peer="self"]');
-  if (prevSelf) {
-    const prevVid = prevSelf.querySelector('.screen-video');
-    if (prevVid) {
-      prevVid.pause();
-      prevVid.srcObject = null;
-    }
-    prevSelf.remove();
-  }
-  if (!isSharingScreen || !screenStream) {
-    updateScreenStageVisibility();
-    return;
-  }
-
-  const videoTrack = screenStream.getVideoTracks()[0];
-  if (!videoTrack) return;
-
-  const card = document.createElement('div');
-  card.className = 'screen-card self-screen-card';
-  card.dataset.screenPeer = 'self';
-
-  const head = document.createElement('div');
-  head.className = 'screen-card-head';
-
-  const title = document.createElement('span');
-  title.className = 'screen-card-title';
-  title.textContent = '🖥 Kendi ekranını paylaşıyorsun';
-
-  const stopBtn = document.createElement('button');
-  stopBtn.type = 'button';
-  stopBtn.className = 'screen-stop-btn';
-  stopBtn.textContent = 'Paylaşımı durdur';
-  stopBtn.addEventListener('click', () => stopScreenShare(true));
-
-  const video = document.createElement('video');
-  video.className = 'screen-video';
-  video.autoplay = true;
-  video.playsInline = true;
-  video.muted = true;
-  video.srcObject = new MediaStream([videoTrack]);
-
-  head.append(title, stopBtn);
-  card.append(head, video);
-  screenStage.prepend(card);
-  updateScreenStageVisibility();
-  video.play().catch(() => {});
-}
-
-async function startScreenShare() {
-  if (!navigator.mediaDevices?.getDisplayMedia) {
-    roomError.textContent = 'Bu tarayıcı veya bağlantı üzerinden ekran paylaşımı desteklenmiyor.';
-    return;
-  }
-
-  try {
-    const stream = await navigator.mediaDevices.getDisplayMedia({
-      video: { frameRate: { ideal: 30, max: 60 } },
-      audio: true
-    });
-
-    screenStream = stream;
-    isSharingScreen = true;
-    if (!roomJoinFailed) roomError.textContent = '';
-
-    screenButton.classList.add('sharing');
-    screenButton.innerHTML = '<span>⏹</span><span>Paylaşımı durdur</span>';
-
-    const selfCard = document.querySelector('.self-card');
-    if (selfCard) {
-      selfCard.classList.add('is-sharing');
-      const st = selfCard.querySelector('.person-state');
-      if (st && !selfCard.classList.contains('is-speaking')) {
-        st.textContent = 'Ekran paylaşıyor';
-      }
-    }
-
-    renderSelfScreenCard();
-    send({ type: 'screen-share-state', sharing: true });
-
-    const videoTrack = stream.getVideoTracks()[0];
-    if (videoTrack) {
-      videoTrack.addEventListener('ended', () => {
-        stopScreenShare(true);
-      }, { once: true });
-    }
-
-    for (const peerId of peers.keys()) {
-      await createScreenSenderToPeer(peerId);
-    }
-  } catch (err) {
-    if (err?.name !== 'NotAllowedError' && err?.name !== 'AbortError') {
-      roomError.textContent = 'Ekran paylaşımı başlatılamadı.';
-    }
-  }
-}
-
-async function stopScreenShare(notifyPeers = true) {
-  const hadStream = Boolean(screenStream) || isSharingScreen;
-  isSharingScreen = false;
-
-  for (const sPc of screenSenders.values()) sPc.close();
-  screenSenders.clear();
-
-  if (screenStream) {
-    screenStream.getTracks().forEach(t => t.stop());
-    screenStream = null;
-  }
-
-  screenButton.classList.remove('sharing');
-  screenButton.innerHTML = '<span>🖥</span><span>Ekran paylaş</span>';
-
-  const selfCard = document.querySelector('.self-card');
-  if (selfCard) {
-    selfCard.classList.remove('is-sharing');
-    const st = selfCard.querySelector('.person-state');
-    if (st && localStream && !selfCard.classList.contains('is-speaking')) {
-      st.textContent = muted ? 'Mikrofon kapalı' : 'Sohbette';
-    }
-  }
-
-  const prevSelf = screenStage.querySelector('[data-screen-peer="self"]');
-  if (prevSelf) {
-    const prevVid = prevSelf.querySelector('.screen-video');
-    if (prevVid) {
-      prevVid.pause();
-      prevVid.srcObject = null;
-    }
-    prevSelf.remove();
-  }
-  updateScreenStageVisibility();
-
-  if (hadStream && notifyPeers) {
-    send({ type: 'screen-share-state', sharing: false });
-  }
-}
-
 function showRoom(code, fromUserGesture = false) {
   roomCode = code.toLowerCase();
   roomJoinFailed = false;
@@ -608,8 +285,6 @@ function showRoom(code, fromUserGesture = false) {
   syncBadge.classList.add('hidden');
   roomError.textContent = '';
   chatMessages.innerHTML = '';
-  screenStage.innerHTML = '';
-  updateScreenStageVisibility();
   nameInput.value = currentDisplayName;
 
   if (fromUserGesture) {
@@ -625,11 +300,6 @@ function send(message) { if (socket?.readyState === WebSocket.OPEN) socket.send(
 function cleanupPeersOnly() {
   for (const pc of peers.values()) pc.close();
   peers.clear();
-  makingOffer.clear();
-  ignoreOffer.clear();
-  isSettingRemoteAnswerPending.clear();
-  for (const pc of screenSenders.values()) pc.close();
-  screenSenders.clear();
   pendingCandidates.clear();
   for (const [id, audio] of remoteAudio.entries()) {
     stopVadMonitor(id);
@@ -638,10 +308,7 @@ function cleanupPeersOnly() {
     audio.remove();
   }
   remoteAudio.clear();
-  for (const peerId of new Set([...screenReceivers.keys(), ...remoteScreenAudio.keys()])) {
-    cleanupRemoteScreen(peerId);
-  }
-  document.querySelectorAll('audio[id^="audio-"], audio[id^="screen-audio-"]').forEach(audio => audio.remove());
+  document.querySelectorAll('audio[id^="audio-"]').forEach(audio => audio.remove());
   people.querySelectorAll('.person-card:not(.self-card)').forEach(card => card.remove());
   updateCount();
 }
@@ -656,13 +323,7 @@ async function connect() {
 
   socket.addEventListener('open', () => {
     reconnectAttempts = 0;
-    send({
-      type: 'join',
-      room: roomCode,
-      name: currentDisplayName,
-      muted,
-      screenSharing: isSharingScreen
-    });
+    send({ type: 'join', room: roomCode, name: currentDisplayName, muted });
     if (!localStream && !micRequestPromise) {
       requestMicrophone();
     }
@@ -774,35 +435,15 @@ function applyPeerMuteUI(id, isMuted) {
   if (isMuted) {
     card.classList.remove('is-speaking');
     const st = card.querySelector('.person-state');
-    if (st && st.textContent === 'Konuşuyor…') {
-      st.textContent = peerScreenSharing.get(id) ? 'Ekran paylaşıyor' : 'Sohbette';
-    }
-  }
-}
-
-function applyPeerScreenUI(id, sharing) {
-  const active = Boolean(sharing);
-  peerScreenSharing.set(id, active);
-  const card = document.querySelector(`[data-peer="${id}"]`);
-  if (card) {
-    card.classList.toggle('is-sharing', active);
-    const st = card.querySelector('.person-state');
-    if (st && !card.classList.contains('is-speaking')) {
-      st.textContent = active ? 'Ekran paylaşıyor' : 'Sohbette';
-    }
-  }
-  if (!active) {
-    cleanupRemoteScreen(id);
+    if (st && st.textContent === 'Konuşuyor…') st.textContent = 'Sohbette';
   }
 }
 
 function updateAudioElementVolume(id) {
   const audio = remoteAudio.get(id);
+  if (!audio) return;
   const pVol = peerVolumes.get(id) ?? 1;
-  const targetVol = Math.max(0, Math.min(1, masterVolume * pVol));
-  if (audio) audio.volume = targetVol;
-  const screenAudio = remoteScreenAudio.get(id);
-  if (screenAudio) screenAudio.volume = targetVol;
+  audio.volume = Math.max(0, Math.min(1, masterVolume * pVol));
 }
 
 function updateSelfColors() {
@@ -812,7 +453,7 @@ function updateSelfColors() {
   selfAvatar.style.background = palette.avatarBg;
 }
 
-function addPerson(id, providedName, isMuted = null, isScreen = null) {
+function addPerson(id, providedName, isMuted = null) {
   const existing = document.querySelector(`[data-peer="${id}"]`);
   const name = nameFor(id, providedName);
   const palette = colorForUser(id, name);
@@ -823,7 +464,6 @@ function addPerson(id, providedName, isMuted = null, isScreen = null) {
     av.childNodes[0].textContent = name[0].toLocaleUpperCase('tr-TR');
     av.style.background = palette.avatarBg;
     if (isMuted !== null) applyPeerMuteUI(id, isMuted);
-    if (isScreen !== null) applyPeerScreenUI(id, isScreen);
     return;
   }
 
@@ -831,7 +471,6 @@ function addPerson(id, providedName, isMuted = null, isScreen = null) {
   card.className = 'person-card';
   card.dataset.peer = id;
   if (isMuted ?? peerMutes.get(id)) card.classList.add('is-muted');
-  if (isScreen ?? peerScreenSharing.get(id)) card.classList.add('is-sharing');
 
   const avatar = document.createElement('div');
   avatar.className = 'avatar';
@@ -850,7 +489,7 @@ function addPerson(id, providedName, isMuted = null, isScreen = null) {
 
   const state = document.createElement('span');
   state.className = 'person-state';
-  state.textContent = (isScreen ?? peerScreenSharing.get(id)) ? 'Ekran paylaşıyor' : 'Bağlanıyor…';
+  state.textContent = 'Bağlanıyor…';
 
   const volWrap = document.createElement('div');
   volWrap.className = 'peer-volume';
@@ -877,16 +516,13 @@ function updateCount() {
   peopleCount.textContent = `${n} kişi`;
 }
 
-function makePeer(id, name, isMuted = null, isScreen = null) {
+function makePeer(id, name, isMuted = null) {
   if (peers.has(id)) {
-    addPerson(id, name, isMuted, isScreen);
+    addPerson(id, name, isMuted);
     return peers.get(id);
   }
 
   const pc = new RTCPeerConnection(iceConfig);
-  makingOffer.set(id, false);
-  ignoreOffer.set(id, false);
-  isSettingRemoteAnswerPending.set(id, false);
 
   if (localStream && localStream.getAudioTracks().length > 0) {
     for (const track of localStream.getAudioTracks()) {
@@ -907,17 +543,13 @@ function makePeer(id, name, isMuted = null, isScreen = null) {
     attachRemoteAudio(id, stream);
     startVadMonitor(id, stream, () => document.querySelector(`[data-peer="${id}"]`), false);
     const card = document.querySelector(`[data-peer="${id}"]`);
-    if (card && !card.classList.contains('is-speaking')) {
-      card.querySelector('.person-state').textContent = peerScreenSharing.get(id) ? 'Ekran paylaşıyor' : 'Sohbette';
-    }
+    if (card) card.querySelector('.person-state').textContent = 'Sohbette';
   };
 
   pc.onconnectionstatechange = () => {
     const card = document.querySelector(`[data-peer="${id}"]`);
     if (pc.connectionState === 'connected') {
-      if (card && !card.classList.contains('is-speaking')) {
-        card.querySelector('.person-state').textContent = peerScreenSharing.get(id) ? 'Ekran paylaşıyor' : 'Sohbette';
-      }
+      if (card) card.querySelector('.person-state').textContent = 'Sohbette';
       setStatus('Oda açık · arkadaşlarınla konuşabilirsin');
     } else if (pc.connectionState === 'failed') {
       if (card) card.querySelector('.person-state').textContent = 'Ağ engeli (TURN gerekli)';
@@ -928,70 +560,17 @@ function makePeer(id, name, isMuted = null, isScreen = null) {
   };
 
   peers.set(id, pc);
-  addPerson(id, name, isMuted, isScreen);
-
-  if (isSharingScreen && screenStream) {
-    createScreenSenderToPeer(id);
-  }
-
+  addPerson(id, name, isMuted);
   return pc;
 }
 
 async function createAndSendOffer(id, pc) {
-  if (!pc || pc.signalingState === 'closed') return;
-  if (makingOffer.get(id)) return;
   try {
-    makingOffer.set(id, true);
     const offer = await pc.createOffer();
-    if (pc.signalingState !== 'stable') return;
     await pc.setLocalDescription(offer);
     send({ type: 'offer', to: id, data: pc.localDescription });
   } catch {
     roomError.textContent = 'Ses bağlantısı başlatılamadı.';
-  } finally {
-    makingOffer.set(id, false);
-  }
-}
-
-async function handleIncomingOffer(fromId, description) {
-  const pc = makePeer(fromId, peerNames.get(fromId));
-  const polite = !myId || myId > fromId;
-  const offerCollision =
-    description.type === 'offer' &&
-    (makingOffer.get(fromId) || pc.signalingState !== 'stable');
-
-  ignoreOffer.set(fromId, !polite && offerCollision);
-  if (ignoreOffer.get(fromId)) {
-    return;
-  }
-
-  try {
-    if (offerCollision && pc.signalingState === 'have-local-offer') {
-      await Promise.all([
-        pc.setLocalDescription({ type: 'rollback' }),
-        pc.setRemoteDescription(description)
-      ]);
-    } else {
-      await pc.setRemoteDescription(description);
-    }
-    await applyPendingCandidates(fromId, pc);
-    const answer = await pc.createAnswer();
-    await pc.setLocalDescription(answer);
-    send({ type: 'answer', to: fromId, data: pc.localDescription });
-  } catch {
-    roomError.textContent = 'Ses bağlantısı kurulamadı.';
-  }
-}
-
-async function handleIncomingAnswer(fromId, description) {
-  const pc = peers.get(fromId);
-  if (!pc || pc.signalingState !== 'have-local-offer') return;
-  try {
-    isSettingRemoteAnswerPending.set(fromId, true);
-    await pc.setRemoteDescription(description);
-    await applyPendingCandidates(fromId, pc);
-  } catch {} finally {
-    isSettingRemoteAnswerPending.set(fromId, false);
   }
 }
 
@@ -1021,7 +600,6 @@ async function attachRemoteAudio(id, stream) {
     const unlock = () => {
       getAudioContext();
       for (const el of remoteAudio.values()) el.play().catch(() => {});
-      for (const el of remoteScreenAudio.values()) el.play().catch(() => {});
       if (!roomJoinFailed) roomError.textContent = '';
       document.removeEventListener('pointerdown', unlock);
     };
@@ -1034,7 +612,6 @@ function setMasterVolume(value) {
   volumeValue.textContent = `${Math.round(masterVolume * 100)}%`;
   safeStorageSet('sesOdasiVolume', String(masterVolume));
   for (const id of remoteAudio.keys()) updateAudioElementVolume(id);
-  for (const id of remoteScreenAudio.keys()) updateAudioElementVolume(id);
 }
 
 function appendChatMessage(senderId, name, text) {
@@ -1072,7 +649,6 @@ function appendChatMessage(senderId, name, text) {
 }
 
 function appendSystemSyncLog(msg) {
-  if (msg.silent) return;
   syncBadge.classList.remove('hidden');
   const line = document.createElement('div');
   line.className = 'chat-line system-sync';
@@ -1102,63 +678,55 @@ async function handleMessage(msg) {
     setStatus(msg.peers.length ? 'Arkadaşların bağlanıyor…' : 'Oda hazır · bağlantıyı arkadaşlarına gönder');
 
     for (const entry of msg.peers) {
-      const peer = typeof entry === 'string' ? { id: entry, name: '', muted: true, screenSharing: false } : entry;
+      const peer = typeof entry === 'string' ? { id: entry, name: '', muted: true } : entry;
       if (!peer?.id) continue;
-      const pc = makePeer(peer.id, peer.name, peer.muted, peer.screenSharing);
+      const pc = makePeer(peer.id, peer.name, peer.muted);
       if (myId < peer.id) {
         await createAndSendOffer(peer.id, pc);
       }
     }
   } else if (msg.type === 'peer-joined') {
     playTone('join');
-    const pc = makePeer(msg.id, msg.name, msg.muted, msg.screenSharing);
+    const pc = makePeer(msg.id, msg.name, msg.muted);
     setStatus('Bir arkadaşın odaya katıldı…');
     if (myId && myId < msg.id) {
       await createAndSendOffer(msg.id, pc);
     }
   } else if (msg.type === 'offer') {
-    await handleIncomingOffer(msg.from, msg.data);
+    const pc = makePeer(msg.from, peerNames.get(msg.from));
+    try {
+      await pc.setRemoteDescription(msg.data);
+      await applyPendingCandidates(msg.from, pc);
+      const answer = await pc.createAnswer();
+      await pc.setLocalDescription(answer);
+      send({ type: 'answer', to: msg.from, data: pc.localDescription });
+    } catch {
+      roomError.textContent = 'Ses bağlantısı kurulamadı.';
+    }
   } else if (msg.type === 'answer') {
-    await handleIncomingAnswer(msg.from, msg.data);
+    const pc = peers.get(msg.from);
+    if (pc) {
+      try {
+        await pc.setRemoteDescription(msg.data);
+        await applyPendingCandidates(msg.from, pc);
+      } catch {}
+    }
   } else if (msg.type === 'ice') {
     const pc = peers.get(msg.from);
-    if (pc?.remoteDescription && !isSettingRemoteAnswerPending.get(msg.from)) {
+    if (pc?.remoteDescription) {
       try { await pc.addIceCandidate(msg.data); } catch {}
     } else {
       const queue = pendingCandidates.get(msg.from) || [];
       queue.push(msg.data);
       pendingCandidates.set(msg.from, queue);
     }
-  } else if (msg.type === 'screen-offer') {
-    await handleScreenOffer(msg.from, msg.data);
-  } else if (msg.type === 'screen-answer') {
-    const sPc = screenSenders.get(msg.from);
-    if (sPc) {
-      try { await sPc.setRemoteDescription(msg.data); } catch {}
-    }
-  } else if (msg.type === 'screen-ice') {
-    const rPc = screenReceivers.get(msg.from);
-    if (rPc?.remoteDescription) {
-      try { await rPc.addIceCandidate(msg.data); } catch {}
-    } else {
-      const queue = pendingScreenIce.get(msg.from) || [];
-      queue.push(msg.data);
-      pendingScreenIce.set(msg.from, queue);
-    }
   } else if (msg.type === 'peer-left') {
     playTone('leave');
     stopVadMonitor(msg.id);
-    screenSenders.get(msg.id)?.close();
-    screenSenders.delete(msg.id);
-    cleanupRemoteScreen(msg.id);
     peers.get(msg.id)?.close();
     peers.delete(msg.id);
-    makingOffer.delete(msg.id);
-    ignoreOffer.delete(msg.id);
-    isSettingRemoteAnswerPending.delete(msg.id);
     peerNames.delete(msg.id);
     peerMutes.delete(msg.id);
-    peerScreenSharing.delete(msg.id);
     pendingCandidates.delete(msg.id);
 
     const audioItem = remoteAudio.get(msg.id);
@@ -1173,12 +741,8 @@ async function handleMessage(msg) {
     setStatus('Bir arkadaşın odadan çıktı');
   } else if (msg.type === 'peer-name') {
     addPerson(msg.id, msg.name);
-    const screenTitle = screenStage.querySelector(`[data-screen-peer="${msg.id}"] .screen-card-title`);
-    if (screenTitle) screenTitle.textContent = `🖥 ${cleanDisplayName(msg.name)} ekran paylaşıyor`;
   } else if (msg.type === 'peer-mute') {
     applyPeerMuteUI(msg.id, msg.muted);
-  } else if (msg.type === 'screen-share-state') {
-    applyPeerScreenUI(msg.id, msg.sharing);
   } else if (msg.type === 'chat') {
     appendChatMessage(msg.id, cleanDisplayName(msg.name), String(msg.text || ''));
   } else if (msg.type === 'video-sync') {
@@ -1210,9 +774,7 @@ function setMuted(value, playFeedback = true) {
     if (muted) selfCard.classList.remove('is-speaking');
     const state = selfCard.querySelector('.person-state');
     if (state && localStream) {
-      state.textContent = muted
-        ? (isSharingScreen ? 'Ekran paylaşıyor' : 'Mikrofon kapalı')
-        : 'Sohbette';
+      state.textContent = muted ? 'Mikrofon kapalı' : 'Sohbette';
     }
   }
 
@@ -1234,19 +796,17 @@ function stopMicTest() {
   }
 }
 
-async function leaveRoom() {
+function leaveRoom() {
   manualLeave = true;
   clearTimeout(reconnectTimer);
   stopMicTest();
   stopVadMonitor('self');
-  await stopScreenShare(false);
 
   send({ type: 'leave' });
   socket?.close();
   cleanupPeersOnly();
   peerNames.clear();
   peerMutes.clear();
-  peerScreenSharing.clear();
 
   localStream?.getTracks().forEach(track => track.stop());
   localStream = null;
@@ -1257,7 +817,7 @@ async function leaveRoom() {
   home.classList.remove('hidden');
   const selfCard = document.querySelector('.self-card');
   selfCard.classList.add('is-muted');
-  selfCard.classList.remove('is-speaking', 'is-sharing');
+  selfCard.classList.remove('is-speaking');
   selfCard.querySelector('.person-state').textContent = 'Mikrofon hazırlanıyor';
   retryMicButton.classList.add('hidden');
   micButton.disabled = true;
@@ -1289,15 +849,6 @@ document.querySelector('#copy-link').addEventListener('click', async event => {
   }
 });
 
-screenButton.addEventListener('click', async () => {
-  getAudioContext();
-  if (isSharingScreen) {
-    await stopScreenShare(true);
-  } else {
-    await startScreenShare();
-  }
-});
-
 micButton.addEventListener('click', async () => {
   getAudioContext();
   if (!localStream) {
@@ -1321,11 +872,6 @@ micSelect.addEventListener('change', async () => {
 speakerSelect.addEventListener('change', () => {
   selectedSpeakerId = speakerSelect.value;
   for (const audio of remoteAudio.values()) {
-    if (typeof audio.setSinkId === 'function') {
-      audio.setSinkId(selectedSpeakerId).catch(() => {});
-    }
-  }
-  for (const audio of remoteScreenAudio.values()) {
     if (typeof audio.setSinkId === 'function') {
       audio.setSinkId(selectedSpeakerId).catch(() => {});
     }
@@ -1370,10 +916,6 @@ chatForm.addEventListener('submit', event => {
   event.preventDefault();
   const text = chatInput.value.trim();
   if (!text) return;
-  if (socket?.readyState !== WebSocket.OPEN) {
-    roomError.textContent = 'Bağlantı henüz hazır değil, mesaj gönderilemedi.';
-    return;
-  }
   send({ type: 'chat', text });
   chatInput.value = '';
 });
@@ -1381,9 +923,9 @@ chatForm.addEventListener('submit', event => {
 window.addEventListener('keydown', event => {
   if (roomView.classList.contains('hidden')) return;
   const tag = document.activeElement?.tagName;
-  if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || tag === 'BUTTON') return;
+  if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
 
-  if (event.code === 'KeyM') {
+  if (event.code === 'KeyM' || event.code === 'Space') {
     event.preventDefault();
     micButton.click();
   }
