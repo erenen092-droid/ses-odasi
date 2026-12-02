@@ -12,7 +12,9 @@ const nameInput = document.querySelector('#display-name');
 const volumeSlider = document.querySelector('#volume-slider');
 const volumeValue = document.querySelector('#volume-value');
 const outputHelp = document.querySelector('#output-help');
+const retryMicButton = document.querySelector('#retry-mic');
 let roomCode = '';
+let roomJoinFailed = false;
 let socket;
 let localStream;
 let muted = true;
@@ -24,6 +26,9 @@ let masterVolume = Number.isFinite(storedVolume) ? Math.max(0, Math.min(1, store
 const peers = new Map();
 const peerNames = new Map();
 const pendingCandidates = new Map();
+const pendingOffers = new Map();
+const outgoingPeers = new Set();
+const startedOffers = new Set();
 const remoteAudio = new Map();
 
 function safeStorageGet(key) { try { return localStorage.getItem(key); } catch { return null; } }
@@ -44,6 +49,7 @@ function makeCode() {
 }
 function showRoom(code) {
   roomCode = code.toLowerCase();
+  roomJoinFailed = false;
   history.pushState({}, '', `/?room=${encodeURIComponent(roomCode)}`);
   home.classList.add('hidden'); roomView.classList.remove('hidden');
   roomLabel.textContent = `ODA · ${roomCode.toUpperCase()}`;
@@ -54,29 +60,62 @@ function showRoom(code) {
 function setStatus(text) { statusText.textContent = text; }
 function send(message) { if (socket?.readyState === WebSocket.OPEN) socket.send(JSON.stringify(message)); }
 function connect() {
-  if (!navigator.mediaDevices?.getUserMedia) {
-    roomError.textContent = 'Mikrofon için güvenli bağlantı (HTTPS) gerekiyor. Siteyi HTTPS üzerinden açın.';
-    setStatus('Güvenli bağlantı gerekli'); return;
-  }
   ensureAudioContext();
-  setStatus('Mikrofon izni bekleniyor…');
-  navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true }, video: false })
-    .then(stream => {
-      localStream = stream;
-      document.querySelector('.self-card .person-state').textContent = 'Mikrofon hazır';
-      micButton.disabled = false;
-      setMuted(true);
-      const protocol = location.protocol === 'https:' ? 'wss:' : 'ws:';
-      socket = new WebSocket(`${protocol}//${location.host}/signal`);
-      socket.addEventListener('open', () => send({ type: 'join', room: roomCode, name: currentDisplayName }));
-      socket.addEventListener('message', event => handleMessage(JSON.parse(event.data)));
-      socket.addEventListener('close', () => { if (!roomView.classList.contains('hidden')) setStatus('Bağlantı kesildi · sayfayı yenileyip tekrar dene'); });
-      socket.addEventListener('error', () => { roomError.textContent = 'Sunucuya bağlanılamadı. Uygulama sunucusunun çalıştığından emin olun.'; });
-    })
-    .catch(error => {
-      setStatus('Mikrofon açılamadı');
-      roomError.textContent = error.name === 'NotAllowedError' ? 'Mikrofon izni verilmedi. Tarayıcı ayarlarından mikrofon erişimine izin ver.' : 'Mikrofon bulunamadı veya kullanılamıyor.';
-    });
+  setStatus('Odaya bağlanıyor…');
+  const protocol = location.protocol === 'https:' ? 'wss:' : 'ws:';
+  socket = new WebSocket(`${protocol}//${location.host}/signal`);
+  socket.addEventListener('open', () => {
+    send({ type: 'join', room: roomCode, name: currentDisplayName });
+    requestMicrophone();
+  });
+  socket.addEventListener('message', event => handleMessage(JSON.parse(event.data)));
+  socket.addEventListener('close', () => { if (!roomView.classList.contains('hidden')) setStatus('Bağlantı kesildi · sayfayı yenileyip tekrar dene'); });
+  socket.addEventListener('error', () => { roomError.textContent = 'Sunucuya bağlanılamadı. Bağlantıyı yenileyip tekrar deneyin.'; });
+}
+async function requestMicrophone() {
+  try { if (navigator.audioSession) navigator.audioSession.type = 'play-and-record'; } catch { /* browser route hint is optional */ }
+  if (!navigator.mediaDevices?.getUserMedia) {
+    setStatus('Odaya katıldın · mikrofon için HTTPS gerekli');
+    roomError.textContent = 'Mikrofon izni bu bağlantıda açılamıyor. HTTPS adresini kullan.';
+    document.querySelector('.self-card .person-state').textContent = 'Mikrofon için HTTPS gerekli';
+    return;
+  }
+  setStatus('Odaya katıldın · mikrofon izni bekleniyor…');
+  try {
+    localStream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true }, video: false });
+    document.querySelector('.self-card .person-state').textContent = 'Mikrofon hazır';
+    micButton.disabled = false;
+    retryMicButton.classList.add('hidden');
+    if (!roomJoinFailed) roomError.textContent = '';
+    setMuted(true);
+    for (const [id, offer] of pendingOffers) await acceptOffer(id, offer.data);
+    pendingOffers.clear();
+    await offerToJoinedPeers();
+  } catch (error) {
+    setStatus('Odaya katıldın · mikrofon izni gerekli');
+    document.querySelector('.self-card .person-state').textContent = 'Mikrofon izni gerekli';
+    if (!roomJoinFailed) {
+      roomError.textContent = error.name === 'NotAllowedError'
+        ? 'Odaya katıldın; konuşmak için adres çubuğundan mikrofon iznini açıp aşağıdaki düğmeye bas.'
+        : 'Odaya katıldın ama mikrofon açılamadı. Mikrofonu bağla ve aşağıdaki düğmeye bas.';
+    }
+    retryMicButton.classList.remove('hidden');
+  }
+}
+async function offerToJoinedPeers() {
+  if (!localStream) return;
+  for (const id of outgoingPeers) {
+    if (startedOffers.has(id)) continue;
+    startedOffers.add(id);
+    const pc = makePeer(id, peerNames.get(id));
+    try {
+      await pc.setLocalDescription(await pc.createOffer());
+      send({ type: 'offer', to: id, data: pc.localDescription });
+    } catch {
+      startedOffers.delete(id);
+      roomError.textContent = 'Ses bağlantısı kurulamadı. Sayfayı yenileyip tekrar deneyin.';
+    }
+  }
 }
 setInterval(() => {
   if (socket?.readyState === WebSocket.OPEN) send({ type: 'keepalive' });
@@ -159,7 +198,7 @@ function setMasterVolume(value) {
 }
 async function selectOutput() {
   const mediaDevices = navigator.mediaDevices;
-  if (typeof mediaDevices?.selectAudioOutput !== 'function') {
+  if (typeof mediaDevices?.selectAudioOutput !== 'function' || typeof HTMLAudioElement.prototype.setSinkId !== 'function') {
     outputHelp.textContent = 'Bu tarayıcı ses çıkışı seçimini desteklemiyor. Ahize, hoparlör veya kulaklık için telefonun ses menüsünü kullan.';
     return;
   }
@@ -168,44 +207,69 @@ async function selectOutput() {
     if (!device) return;
     selectedOutputId = device.deviceId;
     const audioItems = [...remoteAudio.values()];
-    if (audioItems.some(item => typeof item.audio.setSinkId !== 'function')) {
-      outputHelp.textContent = 'Bu tarayıcı seçilen çıkışı ses bağlantısına uygulayamıyor; telefonun ses menüsünü kullan.';
-      return;
-    }
     await Promise.all(audioItems.map(item => item.audio.setSinkId(device.deviceId)));
-    outputHelp.textContent = device.label ? `Ses çıkışı: ${device.label}` : 'Ses çıkışı değiştirildi.';
+    const label = device.label || 'seçilen cihaz';
+    outputHelp.textContent = audioItems.length
+      ? `Ses çıkışı: ${label}`
+      : `${label} seçildi; arkadaşın bağlanınca ses oraya yönlendirilecek.`;
   } catch (error) {
     outputHelp.textContent = error.name === 'NotAllowedError' ? 'Cihaz seçimine izin verilmedi.' : 'Ses çıkışı seçilemedi. Telefonun ses menüsünü kullanmayı dene.';
   }
 }
+function setAudioRoute(route) {
+  const audioSession = navigator.audioSession;
+  if (!audioSession) {
+    outputHelp.textContent = 'Bu tarayıcı rota seçimini desteklemiyor. Hoparlör veya ahizeyi telefonun ses menüsünden seç.';
+    return;
+  }
+  try {
+    const requestedType = route === 'earpiece' ? 'play-and-record' : 'playback';
+    audioSession.type = requestedType;
+    if (audioSession.type !== requestedType) throw new Error('Route was not applied');
+    document.querySelector('#earpiece-route').setAttribute('aria-pressed', String(route === 'earpiece'));
+    document.querySelector('#speaker-route').setAttribute('aria-pressed', String(route === 'speaker'));
+    outputHelp.textContent = route === 'earpiece'
+      ? 'Ahize rotası istendi; gerçek çıkışı telefon ve tarayıcı belirler.'
+      : 'Hoparlör rotası istendi; gerçek çıkışı telefon ve tarayıcı belirler.';
+  } catch {
+    outputHelp.textContent = 'Bu cihaz rota değişikliğini kabul etmedi. Telefonun ses menüsünü kullan.';
+  }
+}
 async function handleMessage(msg) {
-  if (msg.type === 'error') { roomError.textContent = msg.message; setStatus('Odaya katılınamadı'); return; }
+  if (msg.type === 'error') { roomJoinFailed = true; roomError.textContent = msg.message; setStatus('Odaya katılınamadı'); return; }
   if (msg.type === 'joined') {
+    roomJoinFailed = false;
     setStatus(msg.peers.length ? 'Arkadaşların bağlanıyor…' : 'Oda hazır · bağlantıyı arkadaşlarına gönder');
-    for (const peer of msg.peers) {
-      const pc = makePeer(peer.id, peer.name);
-      try { await pc.setLocalDescription(await pc.createOffer()); send({ type: 'offer', to: peer.id, data: pc.localDescription }); } catch { roomError.textContent = 'Ses bağlantısı kurulamadı. Tekrar deneyin.'; }
+    for (const entry of msg.peers) {
+      const peer = typeof entry === 'string' ? { id: entry, name: '' } : entry;
+      if (!peer?.id) continue;
+      if (peer.name) peerNames.set(peer.id, cleanDisplayName(peer.name));
+      addPerson(peer.id, peer.name);
+      outgoingPeers.add(peer.id);
     }
+    await offerToJoinedPeers();
   } else if (msg.type === 'peer-joined') {
-    makePeer(msg.id, msg.name);
+    addPerson(msg.id, msg.name);
     setStatus('Bir arkadaşın odaya katılıyor…');
   } else if (msg.type === 'offer') {
-    const pc = makePeer(msg.from);
-    try {
-      await pc.setRemoteDescription(msg.data);
-      for (const candidate of pendingCandidates.get(msg.from) || []) await pc.addIceCandidate(candidate);
-      pendingCandidates.delete(msg.from);
-      await pc.setLocalDescription(await pc.createAnswer()); send({ type: 'answer', to: msg.from, data: pc.localDescription });
-    } catch { roomError.textContent = 'Ses bağlantısı kurulamadı. Tekrar deneyin.'; }
+    if (!localStream) { pendingOffers.set(msg.from, msg); addPerson(msg.from); return; }
+    await acceptOffer(msg.from, msg.data);
   } else if (msg.type === 'answer') {
-    const pc = peers.get(msg.from); if (pc) try { await pc.setRemoteDescription(msg.data); } catch { /* connection may have closed */ }
+    const pc = peers.get(msg.from);
+    if (pc) {
+      try {
+        await pc.setRemoteDescription(msg.data);
+        await applyPendingCandidates(msg.from, pc);
+      } catch { /* connection may have closed */ }
+    }
   } else if (msg.type === 'ice') {
     const pc = peers.get(msg.from);
     if (pc?.remoteDescription) { try { await pc.addIceCandidate(msg.data); } catch { /* candidate arrived after disconnect */ } }
-    else if (pc) { const queue = pendingCandidates.get(msg.from) || []; queue.push(msg.data); pendingCandidates.set(msg.from, queue); }
+    else { const queue = pendingCandidates.get(msg.from) || []; queue.push(msg.data); pendingCandidates.set(msg.from, queue); }
   } else if (msg.type === 'peer-left') {
     peers.get(msg.id)?.close(); peers.delete(msg.id); peerNames.delete(msg.id);
     pendingCandidates.delete(msg.id);
+    pendingOffers.delete(msg.id); outgoingPeers.delete(msg.id); startedOffers.delete(msg.id);
     const audioItem = remoteAudio.get(msg.id);
     audioItem?.source?.disconnect(); audioItem?.gain?.disconnect(); audioItem?.audio.remove(); remoteAudio.delete(msg.id);
     document.querySelector(`[data-peer="${msg.id}"]`)?.remove(); document.querySelector(`#audio-${msg.id}`)?.remove();
@@ -213,6 +277,23 @@ async function handleMessage(msg) {
   } else if (msg.type === 'peer-name') {
     addPerson(msg.id, msg.name);
   }
+}
+async function acceptOffer(id, description) {
+  const pc = makePeer(id, peerNames.get(id));
+  try {
+    await pc.setRemoteDescription(description);
+    await applyPendingCandidates(id, pc);
+    await pc.setLocalDescription(await pc.createAnswer());
+    send({ type: 'answer', to: id, data: pc.localDescription });
+  } catch {
+    roomError.textContent = 'Ses bağlantısı kurulamadı. Sayfayı yenileyip tekrar deneyin.';
+  }
+}
+async function applyPendingCandidates(id, pc) {
+  for (const candidate of pendingCandidates.get(id) || []) {
+    try { await pc.addIceCandidate(candidate); } catch { /* candidate arrived after disconnect */ }
+  }
+  pendingCandidates.delete(id);
 }
 function setMuted(value) {
   muted = value;
@@ -225,7 +306,7 @@ function setMuted(value) {
 function leaveRoom() {
   send({ type: 'leave' }); socket?.close();
   for (const pc of peers.values()) pc.close(); peers.clear(); peerNames.clear();
-  pendingCandidates.clear();
+  pendingCandidates.clear(); pendingOffers.clear(); outgoingPeers.clear(); startedOffers.clear();
   for (const item of remoteAudio.values()) { item.source?.disconnect(); item.gain?.disconnect(); item.audio.remove(); }
   remoteAudio.clear();
   document.querySelectorAll('audio[id^="audio-"]').forEach(audio => audio.remove());
@@ -235,6 +316,7 @@ function leaveRoom() {
   history.pushState({}, '', '/'); roomView.classList.add('hidden'); home.classList.remove('hidden');
   people.querySelectorAll('.person-card:not(.self-card)').forEach(card => card.remove());
   document.querySelector('.self-card .person-state').textContent = 'Mikrofon hazırlanıyor';
+  retryMicButton.classList.add('hidden');
   micButton.disabled = true; setMuted(true); updateCount();
 }
 
@@ -249,6 +331,7 @@ document.querySelector('#copy-link').addEventListener('click', async event => {
   catch { roomError.textContent = `Bağlantıyı kopyala: ${location.href}`; }
 });
 micButton.addEventListener('click', () => setMuted(!muted));
+retryMicButton.addEventListener('click', requestMicrophone);
 document.querySelector('#name-form').addEventListener('submit', event => {
   event.preventDefault(); currentDisplayName = cleanDisplayName(nameInput.value);
   nameInput.value = currentDisplayName; safeStorageSet('sesOdasiName', currentDisplayName);
@@ -263,6 +346,8 @@ document.querySelector('.self-card .person-name').textContent = currentDisplayNa
 document.querySelector('.self-card .avatar').textContent = currentDisplayName[0].toLocaleUpperCase('tr-TR');
 volumeSlider.addEventListener('input', event => { setMasterVolume(event.target.value); ensureAudioContext(); });
 document.querySelector('#output-select').addEventListener('click', selectOutput);
+document.querySelector('#earpiece-route').addEventListener('click', () => setAudioRoute('earpiece'));
+document.querySelector('#speaker-route').addEventListener('click', () => setAudioRoute('speaker'));
 document.querySelector('#leave-room').addEventListener('click', leaveRoom);
 window.addEventListener('popstate', () => { if (roomView.classList.contains('hidden')) return; leaveRoom(); });
 const initialRoom = new URLSearchParams(location.search).get('room');
