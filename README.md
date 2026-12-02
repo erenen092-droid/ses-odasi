@@ -17,4 +17,4 @@ Arkadaşlarınla davet bağlantısı üzerinden tarayıcıda sesli konuşmak iç
 - Web Audio API ile bildirim sesleri ve canlı mikrofon testi (loopback)
 - Bağlantı koptuğunda otomatik yeniden bağlanma (auto-reconnect)
 - Masaüstü tarayıcılarda ses giriş/çıkış cihazı seçimi ve klavye kısayolları (`M` veya `Space`)
-- Oda içi hızlı mesaj/bağlantı paylaşımı
+- Kişiye özel renkli oda içi hızlı mesaj/bağlantı paylaşımı
