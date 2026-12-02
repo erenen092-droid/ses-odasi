@@ -5,7 +5,8 @@
       if (!videoPlayer) return null;
       const sessionIds = videoPlayer.getAllPlayerSessionIds();
       if (!sessionIds || !sessionIds.length) return null;
-      return videoPlayer.getVideoPlayerBySessionId(sessionIds[0]);
+      const watchId = sessionIds.find(id => id.includes('watch')) || sessionIds[0];
+      return videoPlayer.getVideoPlayerBySessionId(watchId);
     } catch {
       return null;
     }
@@ -20,13 +21,13 @@
     try {
       const targetMs = Math.round(Number(currentTime) * 1000);
       const currentMs = player.getCurrentTime();
-      if (Number.isFinite(targetMs) && Math.abs(currentMs - targetMs) > 600) {
+      if (Number.isFinite(targetMs) && Math.abs(currentMs - targetMs) > 750) {
         player.seek(targetMs);
       }
       if (action === 'play') {
-        player.play();
+        if (player.isPaused()) player.play();
       } else if (action === 'pause') {
-        player.pause();
+        if (!player.isPaused()) player.pause();
       }
     } catch {}
   });

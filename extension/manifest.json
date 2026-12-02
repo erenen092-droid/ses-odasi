@@ -1,10 +1,11 @@
 {
   "manifest_version": 3,
   "name": "Ses Odası — Birlikte Dizi İzle",
-  "version": "1.1.0",
-  "description": "Netflix, Disney+, Prime Video ve diğer platformlarda oynat/duraklat/sarma komutlarını Ses Odası ile senkronize eder.",
+  "version": "1.2.0",
+  "description": "Netflix, YouTube, Disney+ ve Prime Video oynatıcısını Ses Odası ile senkronize eder.",
   "permissions": [
-    "storage"
+    "storage",
+    "alarms"
   ],
   "host_permissions": [
     "<all_urls>"

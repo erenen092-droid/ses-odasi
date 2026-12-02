@@ -1,5 +1,6 @@
 let ws = null;
 let reconnectTimer = null;
+let pingTimer = null;
 let currentConfig = { serverUrl: '', roomId: '', userName: '', active: false };
 
 function normalizeServerUrl(rawUrl) {
@@ -13,10 +14,15 @@ function normalizeServerUrl(rawUrl) {
   }
 }
 
-function buildWsUrl(serverUrl, roomId) {
+function buildWsUrl(serverUrl, roomId, userName) {
   const clean = normalizeServerUrl(serverUrl);
   const wsBase = clean.replace(/^http:\/\//i, 'ws://').replace(/^https:\/\//i, 'wss://');
-  return `${wsBase}/signal`;
+  const params = new URLSearchParams({
+    room: (roomId || '').trim().toLowerCase(),
+    name: (userName || 'Misafir').trim(),
+    client: 'extension'
+  });
+  return `${wsBase}/signal?${params.toString()}`;
 }
 
 function updateBadge(status) {
@@ -31,6 +37,24 @@ function updateBadge(status) {
   }
 }
 
+function startKeepAlive() {
+  stopKeepAlive();
+  pingTimer = setInterval(() => {
+    if (ws && ws.readyState === WebSocket.OPEN) {
+      try {
+        ws.send(JSON.stringify({ type: 'ping' }));
+      } catch {}
+    }
+  }, 20000);
+}
+
+function stopKeepAlive() {
+  if (pingTimer) {
+    clearInterval(pingTimer);
+    pingTimer = null;
+  }
+}
+
 function connectWs() {
   clearTimeout(reconnectTimer);
   if (!currentConfig.active || !currentConfig.serverUrl || !currentConfig.roomId) {
@@ -42,7 +66,7 @@ function connectWs() {
     return;
   }
 
-  const wsUrl = buildWsUrl(currentConfig.serverUrl, currentConfig.roomId);
+  const wsUrl = buildWsUrl(currentConfig.serverUrl, currentConfig.roomId, currentConfig.userName);
   updateBadge('connecting');
   chrome.storage.local.set({ connState: 'connecting' });
 
@@ -56,6 +80,7 @@ function connectWs() {
   ws.onopen = () => {
     updateBadge('connected');
     chrome.storage.local.set({ connState: 'connected' });
+    startKeepAlive();
     ws.send(JSON.stringify({
       type: 'join',
       roomId: currentConfig.roomId.toLowerCase(),
@@ -84,6 +109,7 @@ function connectWs() {
 
   ws.onclose = () => {
     ws = null;
+    stopKeepAlive();
     if (currentConfig.active) {
       updateBadge('connecting');
       chrome.storage.local.set({ connState: 'reconnecting' });
@@ -105,6 +131,7 @@ function scheduleReconnect() {
 
 function disconnectWs() {
   clearTimeout(reconnectTimer);
+  stopKeepAlive();
   if (ws) {
     try { ws.close(); } catch {}
     ws = null;
@@ -112,6 +139,15 @@ function disconnectWs() {
   updateBadge('disconnected');
   chrome.storage.local.set({ connState: 'disconnected' });
 }
+
+chrome.alarms.create('keepAliveAlarm', { periodInMinutes: 0.4 });
+chrome.alarms.onAlarm.addListener(alarm => {
+  if (alarm.name === 'keepAliveAlarm' && currentConfig.active) {
+    if (!ws || ws.readyState === WebSocket.CLOSED) {
+      connectWs();
+    }
+  }
+});
 
 chrome.storage.local.get(['serverUrl', 'roomId', 'userName', 'active'], data => {
   currentConfig = {
@@ -141,7 +177,11 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
     disconnectWs();
     sendResponse({ ok: true });
   } else if (msg.type === 'video-event') {
-    if (ws && ws.readyState === WebSocket.OPEN && currentConfig.active) {
+    if (!ws || ws.readyState !== WebSocket.OPEN) {
+      if (currentConfig.active) connectWs();
+      return;
+    }
+    if (currentConfig.active) {
       ws.send(JSON.stringify({
         type: 'video-sync',
         roomId: currentConfig.roomId,

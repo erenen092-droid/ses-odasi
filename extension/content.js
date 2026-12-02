@@ -4,7 +4,6 @@
 
   let ignoreEventsUntil = 0;
   let lastSentAt = 0;
-  let trackedVideo = null;
 
   function showToast(text) {
     if (window.top !== window.self) return;
@@ -40,14 +39,15 @@
   }
 
   function findPrimaryVideo() {
-    const videos = Array.from(document.querySelectorAll('video'));
+    const videos = Array.from(document.querySelectorAll('video')).filter(v => v.readyState > 0 || v.src || v.currentSrc);
     if (!videos.length) return null;
-    videos.sort((a, b) => (b.videoWidth * b.videoHeight) - (a.videoWidth * a.videoHeight));
+    videos.sort((a, b) => (b.clientWidth * b.clientHeight) - (a.clientWidth * a.clientHeight));
     return videos[0];
   }
 
   function sendVideoEvent(action, video) {
     if (Date.now() < ignoreEventsUntil) return;
+    if (!video || !Number.isFinite(video.currentTime)) return;
     const now = Date.now();
     if (action === 'seek' && now - lastSentAt < 350) return;
     lastSentAt = now;
@@ -56,32 +56,29 @@
       type: 'video-event',
       action,
       currentTime: video.currentTime,
-      playbackRate: video.playbackRate
+      playbackRate: video.playbackRate || 1
     }).catch(() => {});
   }
 
-  function attachVideoListeners(video) {
-    if (!video || video.__sesOdasiBound) return;
-    video.__sesOdasiBound = true;
-    trackedVideo = video;
-
-    video.addEventListener('play', () => sendVideoEvent('play', video));
-    video.addEventListener('pause', () => sendVideoEvent('pause', video));
-    video.addEventListener('seeked', () => sendVideoEvent('seek', video));
+  function bindAllVideos() {
+    const videos = document.querySelectorAll('video');
+    videos.forEach(video => {
+      if (video.__sesOdasiBound) return;
+      video.__sesOdasiBound = true;
+      video.addEventListener('play', () => sendVideoEvent('play', video));
+      video.addEventListener('pause', () => sendVideoEvent('pause', video));
+      video.addEventListener('seeked', () => sendVideoEvent('seek', video));
+    });
   }
 
-  setInterval(() => {
-    const v = findPrimaryVideo();
-    if (v && v !== trackedVideo) {
-      attachVideoListeners(v);
-    }
-  }, 1500);
+  bindAllVideos();
+  setInterval(bindAllVideos, 1000);
 
   chrome.runtime.onMessage.addListener(msg => {
     if (msg.type !== 'apply-video-sync' || !msg.data) return;
 
     const { action, currentTime, name } = msg.data;
-    ignoreEventsUntil = Date.now() + 1400;
+    ignoreEventsUntil = Date.now() + 1500;
 
     if (location.hostname.includes('netflix.com')) {
       window.postMessage({ source: 'SES_ODASI_EXT', action, currentTime }, '*');
