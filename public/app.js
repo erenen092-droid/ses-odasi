@@ -114,11 +114,57 @@ async function togglePiP(videoEl) {
     return;
   }
   try {
-    if (document.pictureInPictureElement === videoEl) {
+    if (document.pictureInPictureElement) {
       await document.exitPictureInPicture();
-    } else {
-      await videoEl.requestPictureInPicture();
+      return;
     }
+
+    const srcStream = videoEl.srcObject;
+    if (!srcStream) {
+      await videoEl.requestPictureInPicture();
+      return;
+    }
+
+    const canvas = document.createElement('canvas');
+    const ctx = canvas.getContext('2d');
+    const tempVideo = document.createElement('video');
+    tempVideo.muted = true;
+    tempVideo.playsInline = true;
+    tempVideo.srcObject = srcStream;
+    await tempVideo.play().catch(() => {});
+
+    canvas.width = tempVideo.videoWidth || 640;
+    canvas.height = tempVideo.videoHeight || 360;
+
+    let rafId = null;
+    const renderFrame = () => {
+      if (!canvas.width || !canvas.height) {
+        canvas.width = tempVideo.videoWidth || 640;
+        canvas.height = tempVideo.videoHeight || 360;
+      }
+      ctx.save();
+      // PiP penceresini yatay çevirmek istersen aktif bırak; normal kalsın dersen alttaki 2 satırı sil
+      ctx.translate(canvas.width, 0);
+      ctx.scale(-1, 1);
+      ctx.drawImage(tempVideo, 0, 0, canvas.width, canvas.height);
+      ctx.restore();
+      rafId = requestAnimationFrame(renderFrame);
+    };
+
+    const pipVideo = document.createElement('video');
+    pipVideo.muted = true;
+    pipVideo.playsInline = true;
+    renderFrame();
+    pipVideo.srcObject = canvas.captureStream(24);
+    await pipVideo.play().catch(() => {});
+
+    pipVideo.addEventListener('leavepictureinpicture', () => {
+      if (rafId) cancelAnimationFrame(rafId);
+      tempVideo.srcObject = null;
+      pipVideo.srcObject = null;
+    }, { once: true });
+
+    await pipVideo.requestPictureInPicture();
   } catch {
     roomError.textContent = 'Pencere sabitlenemedi. Önce kameranın görüntüsü gelmeli.';
   }
