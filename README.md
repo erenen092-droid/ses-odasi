@@ -19,14 +19,4 @@ Projede `render.yaml` hazır. Render, GitHub deposundan bu dosyayı okuyarak Fra
 2. Render'da **New → Blueprint** seçeneğinden GitHub deposunu bağla.
 3. `ses-odasi` servisini incele ve ücretsiz planla oluştur.
 4. Yayın tamamlanınca Render'ın verdiği `https://...onrender.com` adresini arkadaşlarınla paylaş.
-
-Render'ın ücretsiz servisi 15 dakika gelen trafik olmadığında uykuya geçebilir; ilk açılış yaklaşık bir dakika sürebilir. O sırada açık WebSocket bağlantıları kapanabilir. Bu nedenle ilk aşamada arkadaşlarla deneme için kullan; kesintisiz kullanım istersen ücretli, uyumayan bir sunucuya geçmek gerekir.
-
-## İlk sürümün sınırları
-
-- Odalar en fazla 8 kişiliktir ve uygulama yeniden başlatılınca oda durumu sıfırlanır.
-- Ses, WebRTC ile katılımcıların tarayıcıları arasında doğrudan aktarılır. Bu nedenle küçük arkadaş grupları için uygundur.
-- Bazı ağlar doğrudan WebRTC bağlantısını engelleyebilir. Daha iyi erişim için dağıtımda bir TURN servisi yapılandırılmalıdır; bu sürümde TURN bilgileri henüz eklenmemiştir.
-- Oda kodları tahmin edilebilir kısa davet kodlarıdır; özel veya hassas konuşmalar için erişim kontrolü henüz yoktur.
-- Görünen ad ve gelen ses düzeyi tarayıcıda saklanır. Odaya katılım mikrofon izninden önce başlar; mikrofon reddedilirse katılımcılar yine listelenir ve izin daha sonra tekrar istenebilir.
-- Ses çıkışı cihazın varsayılan yönlendirmesini kullanır. Ahize/hoparlör seçimi uygulama içinde sunulmaz; telefonun ses menüsünden değiştirilir.
+5. Mobil veri (4.5G/5G) üzerinden sorunsuz bağlantı için Render'da **Environment** sekmesine ücretsiz bir TURN servisi (örneğin Metered.ca) bilgilerini `TURN_URL`, `TURN_USERNAME` ve `TURN_CREDENTIAL` olarak ekle.

@@ -6,17 +6,51 @@ const { WebSocketServer, WebSocket } = require('ws');
 const PORT = Number(process.env.PORT || 3000);
 const PUBLIC_DIR = path.join(__dirname, 'public');
 const rooms = new Map();
-const types = { '.html': 'text/html; charset=utf-8', '.css': 'text/css; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.svg': 'image/svg+xml' };
+const types = {
+  '.html': 'text/html; charset=utf-8',
+  '.css': 'text/css; charset=utf-8',
+  '.js': 'text/javascript; charset=utf-8',
+  '.svg': 'image/svg+xml'
+};
+
+function getIceServers() {
+  const iceServers = [
+    { urls: 'stun:stun.l.google.com:19302' },
+    { urls: 'stun:stun1.l.google.com:19302' }
+  ];
+  if (process.env.TURN_URL) {
+    iceServers.push({
+      urls: process.env.TURN_URL.split(',').map(u => u.trim()),
+      username: process.env.TURN_USERNAME || '',
+      credential: process.env.TURN_CREDENTIAL || ''
+    });
+  }
+  return iceServers;
+}
 
 const server = http.createServer((req, res) => {
   const pathname = new URL(req.url, `http://${req.headers.host || 'localhost'}`).pathname;
+
+  if (pathname === '/api/ice') {
+    res.writeHead(200, {
+      'Content-Type': 'application/json; charset=utf-8',
+      'Cache-Control': 'no-store'
+    });
+    res.end(JSON.stringify({ iceServers: getIceServers() }));
+    return;
+  }
+
   const requested = pathname === '/' ? 'index.html' : decodeURIComponent(pathname.slice(1));
   const file = path.resolve(PUBLIC_DIR, requested);
   if (!file.startsWith(PUBLIC_DIR + path.sep) && file !== path.join(PUBLIC_DIR, 'index.html')) {
-    res.writeHead(403).end('Forbidden'); return;
+    res.writeHead(403).end('Forbidden');
+    return;
   }
   fs.readFile(file, (err, data) => {
-    if (err) { res.writeHead(404).end('Not found'); return; }
+    if (err) {
+      res.writeHead(404).end('Not found');
+      return;
+    }
     res.writeHead(200, {
       'Content-Type': types[path.extname(file)] || 'application/octet-stream',
       'X-Content-Type-Options': 'nosniff',
@@ -28,16 +62,21 @@ const server = http.createServer((req, res) => {
 
 const wss = new WebSocketServer({ noServer: true, maxPayload: 64 * 1024 });
 server.on('upgrade', (req, socket, head) => {
-  if (new URL(req.url, `http://${req.headers.host || 'localhost'}`).pathname !== '/signal') { socket.destroy(); return; }
+  if (new URL(req.url, `http://${req.headers.host || 'localhost'}`).pathname !== '/signal') {
+    socket.destroy();
+    return;
+  }
   wss.handleUpgrade(req, socket, head, ws => wss.emit('connection', ws, req));
 });
 
 function send(ws, payload) {
   if (ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify(payload));
 }
+
 function cleanName(value) {
   return String(value || '').replace(/[\u0000-\u001f\u007f]/g, '').trim().slice(0, 24) || 'Misafir';
 }
+
 function removeFromRoom(ws) {
   if (!ws.room) return;
   const members = rooms.get(ws.room);
@@ -53,31 +92,48 @@ wss.on('connection', ws => {
   ws.id = Math.random().toString(36).slice(2, 10);
   ws.isAlive = true;
   ws.on('pong', () => { ws.isAlive = true; });
+
   ws.on('message', raw => {
     let msg;
     try { msg = JSON.parse(raw.toString()); } catch { return; }
+
     if (msg.type === 'join') {
       const room = String(msg.room || '').toLowerCase();
-      if (!/^[a-z0-9-]{4,32}$/.test(room)) return send(ws, { type: 'error', message: 'Oda kodu geçersiz.' });
+      if (!/^[a-z0-9-]{4,32}$/.test(room)) {
+        return send(ws, { type: 'error', message: 'Oda kodu geçersiz.' });
+      }
       removeFromRoom(ws);
       const members = rooms.get(room) || new Set();
-      if (members.size >= 8) return send(ws, { type: 'error', message: 'Bu oda dolu (en fazla 8 kişi).' });
+      if (members.size >= 8) {
+        return send(ws, { type: 'error', message: 'Bu oda dolu (en fazla 8 kişi).' });
+      }
       ws.name = cleanName(msg.name);
       const peers = [...members].map(peer => ({ id: peer.id, name: peer.name }));
-      members.add(ws); rooms.set(room, members); ws.room = room;
+      members.add(ws);
+      rooms.set(room, members);
+      ws.room = room;
       send(ws, { type: 'joined', id: ws.id, peers });
-      for (const peer of members) if (peer !== ws) send(peer, { type: 'peer-joined', id: ws.id, name: ws.name });
+      for (const peer of members) {
+        if (peer !== ws) send(peer, { type: 'peer-joined', id: ws.id, name: ws.name });
+      }
       return;
     }
+
     if (!ws.room) return;
+
     if (msg.type === 'set-name') {
       ws.name = cleanName(msg.name);
-      for (const peer of rooms.get(ws.room) || []) if (peer !== ws) send(peer, { type: 'peer-name', id: ws.id, name: ws.name });
+      for (const peer of rooms.get(ws.room) || []) {
+        if (peer !== ws) send(peer, { type: 'peer-name', id: ws.id, name: ws.name });
+      }
     } else if (['offer', 'answer', 'ice'].includes(msg.type) && typeof msg.to === 'string') {
       const peer = [...(rooms.get(ws.room) || [])].find(candidate => candidate.id === msg.to);
       if (peer) send(peer, { type: msg.type, from: ws.id, data: msg.data });
-    } else if (msg.type === 'leave') removeFromRoom(ws);
+    } else if (msg.type === 'leave') {
+      removeFromRoom(ws);
+    }
   });
+
   ws.on('close', () => removeFromRoom(ws));
   ws.on('error', () => removeFromRoom(ws));
 });
@@ -85,8 +141,10 @@ wss.on('connection', ws => {
 const heartbeat = setInterval(() => {
   for (const ws of wss.clients) {
     if (!ws.isAlive) { ws.terminate(); continue; }
-    ws.isAlive = false; ws.ping();
+    ws.isAlive = false;
+    ws.ping();
   }
 }, 30000);
+
 wss.on('close', () => clearInterval(heartbeat));
 server.listen(PORT, '0.0.0.0', () => console.log(`Ses Odası hazır: http://localhost:${PORT}`));
