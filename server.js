@@ -54,7 +54,7 @@ const server = http.createServer((req, res) => {
     res.writeHead(200, {
       'Content-Type': types[path.extname(file)] || 'application/octet-stream',
       'X-Content-Type-Options': 'nosniff',
-      'Permissions-Policy': 'microphone=(self), camera=(self)'
+      'Permissions-Policy': 'microphone=(self), camera=(self), display-capture=(self)'
     });
     res.end(data);
   });
@@ -81,19 +81,45 @@ function cleanChat(value) {
   return String(value || '').replace(/[\u0000-\u001f\u007f]/g, '').trim().slice(0, 280);
 }
 
+function getRoomState(roomName) {
+  return rooms.get(roomName) || null;
+}
+
+function broadcastVoicePeers(roomState, payload, excludeWs = null) {
+  if (!roomState) return;
+  for (const peer of roomState.members) {
+    if (peer !== excludeWs && !peer.isExtension) {
+      send(peer, payload);
+    }
+  }
+}
+
 function removeFromRoom(ws) {
   if (!ws.room) return;
-  const members = rooms.get(ws.room);
-  if (members) {
-    members.delete(ws);
-    if (!ws.isExtension) {
-      for (const peer of members) {
-        if (!peer.isExtension) send(peer, { type: 'peer-left', id: ws.id });
+  const roomState = getRoomState(ws.room);
+  const roomName = ws.room;
+  ws.room = null;
+  if (!roomState) return;
+
+  roomState.members.delete(ws);
+
+  if (!ws.isExtension) {
+    for (const peer of roomState.members) {
+      if (!peer.isExtension) send(peer, { type: 'peer-left', id: ws.id });
+    }
+    if (roomState.hostId === ws.id) {
+      const nextHost = [...roomState.members].find(m => !m.isExtension);
+      roomState.hostId = nextHost ? nextHost.id : null;
+      if (roomState.hostId) {
+        broadcastVoicePeers(roomState, { type: 'host-changed', hostId: roomState.hostId });
       }
     }
-    if (!members.size) rooms.delete(ws.room);
   }
-  ws.room = null;
+
+  const remainingVoice = [...roomState.members].filter(m => !m.isExtension);
+  if (!remainingVoice.length) {
+    rooms.delete(roomName);
+  }
 }
 
 wss.on('connection', ws => {
@@ -101,6 +127,7 @@ wss.on('connection', ws => {
   ws.isAlive = true;
   ws.muted = true;
   ws.camOn = false;
+  ws.screenOn = false;
   ws.isExtension = false;
   ws.on('pong', () => { ws.isAlive = true; });
 
@@ -114,39 +141,59 @@ wss.on('connection', ws => {
         return send(ws, { type: 'error', message: 'Oda kodu geçersiz.' });
       }
       removeFromRoom(ws);
-      const members = rooms.get(room) || new Set();
-      const voiceMembers = [...members].filter(m => !m.isExtension);
 
+      let roomState = rooms.get(room);
+      if (!roomState) {
+        roomState = { hostId: null, members: new Set() };
+        rooms.set(room, roomState);
+      }
+
+      const voiceMembers = [...roomState.members].filter(m => !m.isExtension);
       ws.isExtension = Boolean(msg.isExtension);
+
       if (!ws.isExtension && voiceMembers.length >= 8) {
         return send(ws, { type: 'error', message: 'Bu oda dolu (en fazla 8 kişi).' });
+      }
+
+      if (!ws.isExtension && !roomState.hostId) {
+        roomState.hostId = ws.id;
       }
 
       ws.name = cleanName(msg.name);
       ws.muted = Boolean(msg.muted ?? true);
       ws.camOn = Boolean(msg.camOn ?? false);
+      ws.screenOn = Boolean(msg.screenOn ?? false);
 
       const peers = voiceMembers.map(peer => ({
         id: peer.id,
         name: peer.name,
         muted: Boolean(peer.muted),
-        camOn: Boolean(peer.camOn)
+        camOn: Boolean(peer.camOn),
+        screenOn: Boolean(peer.screenOn),
+        isHost: peer.id === roomState.hostId
       }));
 
-      members.add(ws);
-      rooms.set(room, members);
+      roomState.members.add(ws);
       ws.room = room;
-      send(ws, { type: 'joined', id: ws.id, peers });
+
+      send(ws, {
+        type: 'joined',
+        id: ws.id,
+        hostId: roomState.hostId,
+        peers
+      });
 
       if (!ws.isExtension) {
-        for (const peer of members) {
+        for (const peer of roomState.members) {
           if (peer !== ws && !peer.isExtension) {
             send(peer, {
               type: 'peer-joined',
               id: ws.id,
               name: ws.name,
               muted: ws.muted,
-              camOn: ws.camOn
+              camOn: ws.camOn,
+              screenOn: ws.screenOn,
+              isHost: roomState.hostId === ws.id
             });
           }
         }
@@ -155,27 +202,36 @@ wss.on('connection', ws => {
     }
 
     if (!ws.room) return;
+    const roomState = getRoomState(ws.room);
+    if (!roomState) return;
 
     if (msg.type === 'set-name') {
       ws.name = cleanName(msg.name);
-      for (const peer of rooms.get(ws.room) || []) {
-        if (peer !== ws && !peer.isExtension) {
-          send(peer, { type: 'peer-name', id: ws.id, name: ws.name });
-        }
-      }
+      broadcastVoicePeers(roomState, { type: 'peer-name', id: ws.id, name: ws.name }, ws);
     } else if (msg.type === 'mute-state') {
       ws.muted = Boolean(msg.muted);
-      for (const peer of rooms.get(ws.room) || []) {
-        if (peer !== ws && !peer.isExtension) {
-          send(peer, { type: 'peer-mute', id: ws.id, muted: ws.muted });
-        }
-      }
+      broadcastVoicePeers(roomState, { type: 'peer-mute', id: ws.id, muted: ws.muted }, ws);
     } else if (msg.type === 'cam-state') {
       ws.camOn = Boolean(msg.camOn);
-      for (const peer of rooms.get(ws.room) || []) {
-        if (peer !== ws && !peer.isExtension) {
-          send(peer, { type: 'peer-cam', id: ws.id, camOn: ws.camOn });
-        }
+      broadcastVoicePeers(roomState, { type: 'peer-cam', id: ws.id, camOn: ws.camOn }, ws);
+    } else if (msg.type === 'screen-state') {
+      ws.screenOn = Boolean(msg.screenOn);
+      broadcastVoicePeers(roomState, { type: 'peer-screen', id: ws.id, screenOn: ws.screenOn }, ws);
+    } else if (msg.type === 'host-mute-peer' && typeof msg.targetId === 'string') {
+      if (roomState.hostId !== ws.id) return;
+      const target = [...roomState.members].find(m => m.id === msg.targetId && !m.isExtension);
+      if (target) {
+        target.muted = true;
+        send(target, { type: 'force-muted', by: ws.id });
+        broadcastVoicePeers(roomState, { type: 'peer-mute', id: target.id, muted: true });
+      }
+    } else if (msg.type === 'host-kick-peer' && typeof msg.targetId === 'string') {
+      if (roomState.hostId !== ws.id || msg.targetId === ws.id) return;
+      const target = [...roomState.members].find(m => m.id === msg.targetId && !m.isExtension);
+      if (target) {
+        send(target, { type: 'kicked', reason: 'Oda kurucusu tarafından odadan çıkarıldın.' });
+        removeFromRoom(target);
+        try { target.close(4001, 'Kicked by host'); } catch {}
       }
     } else if (msg.type === 'chat') {
       const text = cleanChat(msg.text);
@@ -187,7 +243,7 @@ wss.on('connection', ws => {
         text,
         ts: Date.now()
       };
-      for (const peer of rooms.get(ws.room) || []) {
+      for (const peer of roomState.members) {
         send(peer, payload);
       }
     } else if (msg.type === 'video-sync') {
@@ -205,12 +261,14 @@ wss.on('connection', ws => {
         silent: Boolean(msg.silent),
         ts: Date.now()
       };
-      for (const peer of rooms.get(ws.room) || []) {
+      for (const peer of roomState.members) {
         if (peer !== ws) send(peer, payload);
       }
-    } else if (['offer', 'answer', 'ice'].includes(msg.type) && typeof msg.to === 'string') {
-      const peer = [...(rooms.get(ws.room) || [])].find(candidate => candidate.id === msg.to && !candidate.isExtension);
-      if (peer) send(peer, { type: msg.type, from: ws.id, data: msg.data });
+    } else if (['offer', 'answer', 'ice', 'request-video'].includes(msg.type) && typeof msg.to === 'string') {
+      const peer = [...roomState.members].find(candidate => candidate.id === msg.to && !candidate.isExtension);
+      if (peer) send(peer, { type: msg.type, from: ws.id, data: msg.data ?? null });
+    } else if (msg.type === 'ping' || msg.type === 'keepalive') {
+      ws.isAlive = true;
     } else if (msg.type === 'leave') {
       removeFromRoom(ws);
     }

@@ -5,6 +5,10 @@ const roomError = document.querySelector('#room-error');
 const codeInput = document.querySelector('#room-code');
 const people = document.querySelector('#people');
 const cameraGrid = document.querySelector('#camera-grid');
+const screenButton = document.querySelector('#screen-toggle');
+const hostBadge = document.querySelector('#host-badge');
+const selfVolumeSlider = document.querySelector('#self-volume-slider');
+const selfVolumeValue = document.querySelector('#self-volume-value');
 const camButton = document.querySelector('#cam-toggle');
 const micButton = document.querySelector('#mic-toggle');
 const statusText = document.querySelector('#connection-status');
@@ -39,6 +43,14 @@ let localStream = null;
 let camStream = null;
 let camOn = false;
 let camRequestPromise = null;
+
+let screenStream = null;
+let screenOn = false;
+let screenRequestPromise = null;
+let hostId = '';
+
+const peerScreenOn = new Map();
+const remoteScreenStreams = new Map();
 let micRequestPromise = null;
 let muted = true;
 let selectedMicId = '';
@@ -536,7 +548,7 @@ document.addEventListener('leavepictureinpicture', () => {
   cleanupActivePip();
 });
 
-function renderCamTile(key, labelText, stream, isSelf = false) {
+function renderCamTile(key, labelText, stream, isSelf = false, isScreen = false) {
   if (!cameraGrid) return;
   removeCamTile(key);
   if (!stream || !stream.getVideoTracks().length) {
@@ -545,7 +557,7 @@ function renderCamTile(key, labelText, stream, isSelf = false) {
   }
 
   const tile = document.createElement('div');
-  tile.className = `cam-tile${isSelf ? ' self-cam' : ''}`;
+  tile.className = `cam-tile${isSelf ? ' self-cam' : ''}${isScreen ? ' screen-tile' : ''}`;
   tile.dataset.camKey = key;
 
   const video = document.createElement('video');
@@ -556,7 +568,7 @@ function renderCamTile(key, labelText, stream, isSelf = false) {
 
   const tag = document.createElement('span');
   tag.className = 'cam-tag';
-  tag.textContent = `📷 ${labelText}`;
+  tag.textContent = `${isScreen ? '🖥️' : '📷'} ${labelText}`;
 
   const pipBtn = document.createElement('button');
   pipBtn.type = 'button';
@@ -572,7 +584,7 @@ function renderCamTile(key, labelText, stream, isSelf = false) {
       }
       if (!document.pictureInPictureEnabled) return;
 
-      if (isSelf) {
+      if (isSelf && !isScreen) {
         cleanupActivePip();
         const { stream: mirroredStream, cleanup } = createMirroredPipStream(video);
         const pipVideo = document.createElement('video');
@@ -629,6 +641,179 @@ function syncCamButtonUI() {
     const st = selfCard.querySelector('.person-state');
     if (st && !selfCard.classList.contains('is-speaking') && localStream) {
       st.textContent = camOn ? 'Kamera açık' : (muted ? 'Mikrofon kapalı' : 'Sohbette');
+    }
+  }
+}
+
+
+function isHost() {
+  return Boolean(myId && hostId && myId === hostId);
+}
+
+function updateHostUI() {
+  const amHost = isHost();
+  if (hostBadge) {
+    hostBadge.classList.toggle('hidden', !amHost);
+  }
+  document.querySelectorAll('.person-card[data-peer]').forEach(card => {
+    const peerId = card.dataset.peer;
+    let actions = card.querySelector('.host-actions');
+    if (amHost && peerId) {
+      if (!actions) {
+        actions = document.createElement('div');
+        actions.className = 'host-actions';
+
+        const muteBtn = document.createElement('button');
+        muteBtn.type = 'button';
+        muteBtn.className = 'host-btn';
+        muteBtn.textContent = 'Sustur';
+        muteBtn.title = 'Kullanıcının mikrofonunu kapat';
+        muteBtn.addEventListener('click', () => {
+          send({ type: 'host-mute-peer', targetId: peerId });
+        });
+
+        const kickBtn = document.createElement('button');
+        kickBtn.type = 'button';
+        kickBtn.className = 'host-btn kick-btn';
+        kickBtn.textContent = 'At';
+        kickBtn.title = 'Kullanıcıyı odadan çıkar';
+        kickBtn.addEventListener('click', () => {
+          send({ type: 'host-kick-peer', targetId: peerId });
+        });
+
+        actions.append(muteBtn, kickBtn);
+        card.append(actions);
+      }
+    } else if (actions) {
+      actions.remove();
+    }
+  });
+}
+
+function getScreenTransceiver(pc) {
+  return pc.getTransceivers().find(
+    t => t.__role === 'screen' || (t.sender && t.sender.__role === 'screen')
+  ) || null;
+}
+
+function syncScreenButtonUI() {
+  if (!screenButton) return;
+  screenButton.classList.toggle('active', screenOn);
+  screenButton.classList.toggle('off', !screenOn);
+  screenButton.innerHTML = screenOn
+    ? '<span>🖥️</span><span>Paylaşımı durdur</span>'
+    : '<span>🖥️</span><span>Ekran paylaş</span>';
+
+  const selfCard = document.querySelector('.self-card');
+  if (selfCard) {
+    selfCard.classList.toggle('has-screen', screenOn);
+  }
+}
+
+async function enableScreenShare() {
+  if (screenRequestPromise) return screenRequestPromise;
+  if (!navigator.mediaDevices?.getDisplayMedia) {
+    roomError.textContent = 'Tarayıcınız ekran paylaşımını desteklemiyor.';
+    return false;
+  }
+
+  screenRequestPromise = (async () => {
+    try {
+      const stream = await navigator.mediaDevices.getDisplayMedia({
+        video: { frameRate: { ideal: 24, max: 30 } },
+        audio: true
+      });
+
+      if (screenStream) {
+        screenStream.getTracks().forEach(t => t.stop());
+      }
+      screenStream = stream;
+      screenOn = true;
+      if (!roomJoinFailed) roomError.textContent = '';
+
+      renderCamTile('self-screen', `${currentDisplayName} (Ekran)`, screenStream, true, true);
+      syncScreenButtonUI();
+      send({ type: 'screen-state', screenOn: true });
+
+      const vTrack = screenStream.getVideoTracks()[0];
+      if (vTrack) {
+        vTrack.addEventListener('ended', () => {
+          disableScreenShare(true);
+        }, { once: true });
+
+        for (const [peerId, pc] of peers.entries()) {
+          let sTransceiver = getScreenTransceiver(pc);
+          if (sTransceiver) {
+            await sTransceiver.sender.replaceTrack(vTrack);
+            sTransceiver.direction = 'sendrecv';
+          } else {
+            sTransceiver = pc.addTransceiver(vTrack, {
+              streams: [screenStream],
+              direction: 'sendrecv'
+            });
+            sTransceiver.__role = 'screen';
+          }
+          await negotiatePeer(peerId, pc);
+        }
+      }
+      return true;
+    } catch (err) {
+      if (!roomJoinFailed && err?.name !== 'NotAllowedError') {
+        roomError.textContent = 'Ekran paylaşımı başlatılamadı.';
+      }
+      return false;
+    } finally {
+      screenRequestPromise = null;
+    }
+  })();
+
+  return screenRequestPromise;
+}
+
+async function disableScreenShare(notifyPeers = true) {
+  const hadScreen = screenOn || Boolean(screenStream);
+  screenOn = false;
+  if (screenStream) {
+    screenStream.getTracks().forEach(t => t.stop());
+    screenStream = null;
+  }
+  removeCamTile('self-screen');
+  syncScreenButtonUI();
+
+  for (const [peerId, pc] of peers.entries()) {
+    const sTransceiver = getScreenTransceiver(pc);
+    if (sTransceiver) {
+      try {
+        await sTransceiver.sender.replaceTrack(null);
+        sTransceiver.direction = 'recvonly';
+      } catch {}
+    }
+    if (hadScreen && notifyPeers) {
+      await negotiatePeer(peerId, pc);
+    }
+  }
+
+  if (hadScreen && notifyPeers) {
+    send({ type: 'screen-state', screenOn: false });
+  }
+}
+
+function applyPeerScreenUI(id, hasScreen) {
+  const active = Boolean(hasScreen);
+  peerScreenOn.set(id, active);
+  const card = document.querySelector(`[data-peer="${id}"]`);
+  if (card) {
+    card.classList.toggle('has-screen', active);
+  }
+  if (!active) {
+    removeCamTile(`${id}-screen`);
+    remoteScreenStreams.delete(id);
+  } else {
+    const existingStream = remoteScreenStreams.get(id);
+    if (existingStream && existingStream.getVideoTracks().some(t => t.readyState === 'live')) {
+      renderCamTile(`${id}-screen`, `${nameFor(id, peerNames.get(id))} (Ekran)`, existingStream, false, true);
+    } else {
+      send({ type: 'request-video', to: id });
     }
   }
 }
@@ -1032,6 +1217,7 @@ function addPerson(id, providedName, isMuted = null, hasCam = null) {
 
   card.append(avatar, label, state, volWrap);
   people.append(card);
+  updateHostUI();
   updateCount();
 }
 
@@ -1168,8 +1354,18 @@ async function attachRemoteAudio(id, stream) {
 }
 
 function setMasterVolume(value) {
-  masterVolume = Math.max(0, Math.min(1, Number(value) / 100));
+  const clampedPct = Math.max(0, Math.min(100, Number(value) || 0));
+  masterVolume = clampedPct / 100;
   volumeValue.textContent = `${Math.round(masterVolume * 100)}%`;
+  if (volumeSlider && String(volumeSlider.value) !== String(Math.round(clampedPct))) {
+    volumeSlider.value = String(Math.round(clampedPct));
+  }
+  if (selfVolumeSlider && String(selfVolumeSlider.value) !== String(Math.round(clampedPct))) {
+    selfVolumeSlider.value = String(Math.round(clampedPct));
+  }
+  if (selfVolumeValue) {
+    selfVolumeValue.textContent = `${Math.round(masterVolume * 100)}%`;
+  }
   safeStorageSet('sesOdasiVolume', String(masterVolume));
   for (const id of remoteAudio.keys()) updateAudioElementVolume(id);
 }
@@ -1235,6 +1431,8 @@ async function handleMessage(msg) {
     roomJoinFailed = false;
     roomError.textContent = '';
     myId = msg.id;
+    hostId = msg.hostId || '';
+    updateHostUI();
     updateSelfColors();
     setStatus(msg.peers.length ? 'Arkadaşların bağlanıyor…' : 'Oda hazır · bağlantıyı arkadaşlarına gönder');
 
@@ -1321,8 +1519,20 @@ async function handleMessage(msg) {
     if (camTag) camTag.textContent = `📷 ${cleanDisplayName(msg.name)}`;
   } else if (msg.type === 'peer-mute') {
     applyPeerMuteUI(msg.id, msg.muted);
+  } else if (msg.type === 'host-changed') {
+    hostId = msg.hostId || '';
+    updateHostUI();
   } else if (msg.type === 'peer-cam') {
     applyPeerCamUI(msg.id, msg.camOn);
+  } else if (msg.type === 'peer-screen') {
+    applyPeerScreenUI(msg.id, msg.screenOn);
+  } else if (msg.type === 'force-muted') {
+    setMuted(true, true);
+    roomError.textContent = 'Oda kurucusu mikrofonunu kapattı.';
+  } else if (msg.type === 'kicked') {
+    roomJoinFailed = true;
+    roomError.textContent = msg.reason || 'Odadan çıkarıldın.';
+    leaveRoom();
   } else if (msg.type === 'chat') {
     appendChatMessage(msg.id, cleanDisplayName(msg.name), String(msg.text || ''));
   } else if (msg.type === 'video-sync') {
@@ -1388,7 +1598,10 @@ async function leaveRoom() {
   stopMicTest();
   stopVadMonitor('self');
   teardownNoiseChain();
+  await disableScreenShare(false);
   await disableCamera(false);
+  hostId = '';
+  updateHostUI();
 
   send({ type: 'leave' });
   socket?.close();
@@ -1440,6 +1653,17 @@ document.querySelector('#copy-link').addEventListener('click', async event => {
     roomError.textContent = `Bağlantıyı kopyala: ${location.href}`;
   }
 });
+
+screenButton?.addEventListener('click', async () => {
+  getAudioContext();
+  if (screenOn) {
+    await disableScreenShare(true);
+  } else {
+    await enableScreenShare();
+  }
+});
+
+selfVolumeSlider?.addEventListener('input', event => setMasterVolume(event.target.value));
 
 camButton?.addEventListener('click', async () => {
   getAudioContext();
