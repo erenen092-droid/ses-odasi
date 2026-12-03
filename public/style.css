@@ -83,7 +83,7 @@ h1{font:700 clamp(42px,5vw,62px)/1.11 Manrope,sans-serif;letter-spacing:-3.5px;m
 .cam-tile{position:relative;background:#12131a;border:1px solid #ffffff14;border-radius:12px;overflow:hidden;aspect-ratio:16/10;display:flex;align-items:center;justify-content:center}
 .cam-tile.self-cam{border-color:#b7ef7544}
 .cam-tile video{width:100%;height:100%;object-fit:cover;display:block}
-.cam-tile.self-cam video{transform:scaleX(-1)}
+.cam-tile.self-cam video:not(:picture-in-picture){transform:scaleX(-1)}
 .cam-tag{position:absolute;left:8px;bottom:8px;background:#111218cc;backdrop-filter:blur(6px);border:1px solid #ffffff18;color:#f5f4f1;font-size:10px;font-weight:600;padding:3px 8px;border-radius:99px}
 .cam-pip-btn{position:absolute;right:8px;bottom:8px;background:#111218cc;border:1px solid #ffffff18;color:#e8e8eb;font-size:10px;font-weight:600;padding:3px 7px;border-radius:6px;cursor:pointer}
 .cam-pip-btn:hover{border-color:var(--accent);color:var(--accent)}
