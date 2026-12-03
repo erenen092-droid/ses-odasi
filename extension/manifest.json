@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "Ses Odası — Birlikte Dizi İzle",
-  "version": "2.0.0",
+  "version": "2.1.0",
   "description": "Netflix, YouTube, Disney+ ve Prime Video oynatıcısını Ses Odası ile senkronize eder.",
   "permissions": [
     "storage",

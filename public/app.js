@@ -204,8 +204,11 @@ function buildNoiseSuppressedStream(inputStream, mode) {
     const holdTicks = mode === 'aggressive' ? 8 : 11;
 
     const gateTimer = setInterval(() => {
-      if (muted || !ctx || ctx.state !== 'running') {
-        gateGain.gain.setTargetAtTime(1, ctx.currentTime, 0.02);
+      if (!ctx || ctx.state === 'closed') return;
+      if (muted || ctx.state !== 'running') {
+        if (ctx.state === 'running') {
+          try { gateGain.gain.setTargetAtTime(1, ctx.currentTime, 0.02); } catch {}
+        }
         voiceFrames = 0;
         holdCounter = 0;
         return;
@@ -486,7 +489,7 @@ function renderCamTile(key, labelText, stream, isSelf = false) {
   const video = document.createElement('video');
   video.autoplay = true;
   video.playsInline = true;
-  video.muted = isSelf;
+  video.muted = true;
   video.srcObject = stream;
 
   const tag = document.createElement('span');
@@ -498,87 +501,16 @@ function renderCamTile(key, labelText, stream, isSelf = false) {
   pipBtn.className = 'cam-pip-btn';
   pipBtn.textContent = 'PiP';
   pipBtn.title = 'Dizi izlerken pencere üstünde tut';
-  let pipCanvas = null;
-  let pipRaf = null;
-  let pipStream = null;
-  let pipSourceVideo = null;
-
-  const stopPipMirrorHelper = () => {
-    if (pipRaf) {
-      cancelAnimationFrame(pipRaf);
-      pipRaf = null;
-    }
-    if (pipStream) {
-      pipStream.getTracks().forEach(t => t.stop());
-      pipStream = null;
-    }
-    if (pipSourceVideo) {
-      pipSourceVideo.pause();
-      pipSourceVideo.srcObject = null;
-      pipSourceVideo.remove();
-      pipSourceVideo = null;
-    }
-    pipCanvas = null;
-  };
-
-  video.addEventListener('leavepictureinpicture', stopPipMirrorHelper);
-
   pipBtn.addEventListener('click', async () => {
     try {
       if (document.pictureInPictureElement) {
         await document.exitPictureInPicture();
         return;
       }
-      if (!document.pictureInPictureEnabled || !video.requestPictureInPicture) return;
-
-      if (isSelf) {
-        stopPipMirrorHelper();
-        pipCanvas = document.createElement('canvas');
-        const w = video.videoWidth || 640;
-        const h = video.videoHeight || 360;
-        pipCanvas.width = w;
-        pipCanvas.height = h;
-        const ctx = pipCanvas.getContext('2d');
-
-        pipSourceVideo = document.createElement('video');
-        pipSourceVideo.muted = true;
-        pipSourceVideo.playsInline = true;
-        pipSourceVideo.srcObject = stream;
-        await pipSourceVideo.play().catch(() => {});
-
-        const drawFrame = () => {
-          if (!pipCanvas || !ctx || !pipSourceVideo) return;
-          if (pipSourceVideo.videoWidth && pipSourceVideo.videoHeight) {
-            if (pipCanvas.width !== pipSourceVideo.videoWidth || pipCanvas.height !== pipSourceVideo.videoHeight) {
-              pipCanvas.width = pipSourceVideo.videoWidth;
-              pipCanvas.height = pipSourceVideo.videoHeight;
-            }
-          }
-          ctx.save();
-          ctx.drawImage(pipSourceVideo, 0, 0, pipCanvas.width, pipCanvas.height);
-          ctx.restore();
-          pipRaf = requestAnimationFrame(drawFrame);
-        };
-        drawFrame();
-
-        pipStream = pipCanvas.captureStream(24);
-        const helperVideo = document.createElement('video');
-        helperVideo.muted = true;
-        helperVideo.playsInline = true;
-        helperVideo.srcObject = pipStream;
-        document.body.append(helperVideo);
-        await helperVideo.play();
-        await helperVideo.requestPictureInPicture();
-        helperVideo.addEventListener('leavepictureinpicture', () => {
-          stopPipMirrorHelper();
-          helperVideo.remove();
-        }, { once: true });
-      } else {
+      if (document.pictureInPictureEnabled && video.requestPictureInPicture) {
         await video.requestPictureInPicture();
       }
-    } catch {
-      stopPipMirrorHelper();
-    }
+    } catch {}
   });
 
   tile.append(video, tag, pipBtn);
@@ -593,6 +525,9 @@ function removeCamTile(key) {
   if (existing) {
     const vid = existing.querySelector('video');
     if (vid) {
+      if (document.pictureInPictureElement === vid) {
+        document.exitPictureInPicture().catch(() => {});
+      }
       vid.pause();
       vid.srcObject = null;
     }
@@ -619,20 +554,20 @@ function syncCamButtonUI() {
   }
 }
 
-async function negotiatePeerVideo(peerId, pc) {
+function getVideoTransceiver(pc) {
+  return pc.getTransceivers().find(
+    t => t.receiver?.track?.kind === 'video' || t.sender?.track?.kind === 'video'
+  ) || null;
+}
+
+async function negotiatePeer(peerId, pc) {
   if (!pc || pc.signalingState === 'closed') return;
-  if (myId && myId < peerId) {
-    await createAndSendOffer(peerId, pc);
-  } else {
-    send({ type: 'video-sync', action: 'seek', currentTime: 0, paused: true, silent: true });
-    try {
-      const offer = await pc.createOffer();
-      if (pc.signalingState === 'stable') {
-        await pc.setLocalDescription(offer);
-        send({ type: 'offer', to: peerId, data: pc.localDescription });
-      }
-    } catch {}
+  if (pc.signalingState !== 'stable') {
+    pc.__needsRenegotiate = true;
+    return;
   }
+  pc.__needsRenegotiate = false;
+  await createAndSendOffer(peerId, pc);
 }
 
 async function enableCamera(deviceId = '') {
@@ -670,13 +605,14 @@ async function enableCamera(deviceId = '') {
         }, { once: true });
 
         for (const [peerId, pc] of peers.entries()) {
-          const vSender = pc.getSenders().find(s => s.track?.kind === 'video');
-          if (vSender) {
-            await vSender.replaceTrack(vTrack);
+          const vTransceiver = getVideoTransceiver(pc);
+          if (vTransceiver) {
+            await vTransceiver.sender.replaceTrack(vTrack);
+            vTransceiver.direction = 'sendrecv';
           } else {
             pc.addTrack(vTrack, camStream);
           }
-          await negotiatePeerVideo(peerId, pc);
+          await negotiatePeer(peerId, pc);
         }
       }
       return true;
@@ -706,12 +642,15 @@ async function disableCamera(notifyPeers = true) {
   syncCamButtonUI();
 
   for (const [peerId, pc] of peers.entries()) {
-    const vSender = pc.getSenders().find(s => s.track?.kind === 'video');
-    if (vSender) {
-      try { await vSender.replaceTrack(null); } catch {}
+    const vTransceiver = getVideoTransceiver(pc);
+    if (vTransceiver) {
+      try {
+        await vTransceiver.sender.replaceTrack(null);
+        vTransceiver.direction = 'recvonly';
+      } catch {}
     }
-    if (hadCam && notifyPeers && myId && myId < peerId) {
-      await createAndSendOffer(peerId, pc);
+    if (hadCam && notifyPeers) {
+      await negotiatePeer(peerId, pc);
     }
   }
 
@@ -801,7 +740,11 @@ async function connect() {
     }
   });
 
-  socket.addEventListener('message', event => handleMessage(JSON.parse(event.data)));
+  socket.addEventListener('message', event => {
+    try {
+      handleMessage(JSON.parse(event.data));
+    } catch {}
+  });
 
   socket.addEventListener('close', () => {
     if (manualLeave || roomView.classList.contains('hidden')) return;
@@ -873,7 +816,7 @@ async function requestMicrophone(deviceId = '') {
             pc.addTrack(audioTrack, localStream);
           }
           if (myId && myId < peerId) {
-            await createAndSendOffer(peerId, pc);
+            await negotiatePeer(peerId, pc);
           }
         }
       }
@@ -938,8 +881,10 @@ function applyPeerCamUI(id, hasCam) {
     remoteVideoStreams.delete(id);
   } else {
     const existingStream = remoteVideoStreams.get(id);
-    if (existingStream && existingStream.getVideoTracks().some(t => t.readyState === 'live')) {
+    if (existingStream && existingStream.getVideoTracks().some(t => t.readyState === 'live' && !t.muted)) {
       renderCamTile(id, nameFor(id, peerNames.get(id)), existingStream, false);
+    } else {
+      send({ type: 'request-video', to: id });
     }
   }
 }
@@ -1065,11 +1010,18 @@ function makePeer(id, name, isMuted = null, hasCam = null) {
     } else if (event.track.kind === 'video') {
       const vStream = event.streams[0] || new MediaStream([event.track]);
       remoteVideoStreams.set(id, vStream);
-      peerCamOn.set(id, true);
-      const card = document.querySelector(`[data-peer="${id}"]`);
-      if (card) card.classList.add('has-cam');
-      renderCamTile(id, nameFor(id, peerNames.get(id)), vStream, false);
+      if (peerCamOn.get(id) !== false) {
+        peerCamOn.set(id, true);
+        const card = document.querySelector(`[data-peer="${id}"]`);
+        if (card) card.classList.add('has-cam');
+        renderCamTile(id, nameFor(id, peerNames.get(id)), vStream, false);
+      }
 
+      event.track.addEventListener('unmute', () => {
+        if (peerCamOn.get(id)) {
+          renderCamTile(id, nameFor(id, peerNames.get(id)), vStream, false);
+        }
+      });
       event.track.addEventListener('mute', () => {
         if (!peerCamOn.get(id)) removeCamTile(id);
       });
@@ -1091,6 +1043,14 @@ function makePeer(id, name, isMuted = null, hasCam = null) {
       roomError.textContent = 'Farklı ağlar arasında doğrudan bağlantı kurulamadı. Sunucuya TURN ayarları eklenmeli.';
     } else if (pc.connectionState === 'disconnected') {
       if (card) card.querySelector('.person-state').textContent = 'Bağlantı zayıf…';
+    }
+  };
+
+  pc.__needsRenegotiate = false;
+  pc.onsignalingstatechange = async () => {
+    if (pc.signalingState === 'stable' && pc.__needsRenegotiate) {
+      pc.__needsRenegotiate = false;
+      await createAndSendOffer(id, pc);
     }
   };
 
@@ -1231,7 +1191,29 @@ async function handleMessage(msg) {
   } else if (msg.type === 'offer') {
     const pc = makePeer(msg.from, peerNames.get(msg.from));
     try {
-      await pc.setRemoteDescription(msg.data);
+      const offerCollision = pc.signalingState !== 'stable';
+      const isPolite = Boolean(myId && msg.from && myId > msg.from);
+      if (offerCollision && !isPolite) {
+        return;
+      }
+      if (offerCollision && isPolite) {
+        await Promise.all([
+          pc.setLocalDescription({ type: 'rollback' }),
+          pc.setRemoteDescription(msg.data)
+        ]);
+      } else {
+        await pc.setRemoteDescription(msg.data);
+      }
+      if (camOn && camStream) {
+        const vTrack = camStream.getVideoTracks()[0];
+        const vTransceiver = getVideoTransceiver(pc);
+        if (vTrack && vTransceiver) {
+          if (vTransceiver.sender.track !== vTrack) {
+            await vTransceiver.sender.replaceTrack(vTrack);
+          }
+          vTransceiver.direction = 'sendrecv';
+        }
+      }
       await applyPendingCandidates(msg.from, pc);
       const answer = await pc.createAnswer();
       await pc.setLocalDescription(answer);
@@ -1241,7 +1223,7 @@ async function handleMessage(msg) {
     }
   } else if (msg.type === 'answer') {
     const pc = peers.get(msg.from);
-    if (pc) {
+    if (pc && pc.signalingState === 'have-local-offer') {
       try {
         await pc.setRemoteDescription(msg.data);
         await applyPendingCandidates(msg.from, pc);
@@ -1286,6 +1268,17 @@ async function handleMessage(msg) {
     applyPeerMuteUI(msg.id, msg.muted);
   } else if (msg.type === 'peer-cam') {
     applyPeerCamUI(msg.id, msg.camOn);
+  } else if (msg.type === 'request-video') {
+    const pc = peers.get(msg.from);
+    if (pc && camOn && camStream) {
+      const vTrack = camStream.getVideoTracks()[0];
+      const vTransceiver = getVideoTransceiver(pc);
+      if (vTrack && vTransceiver) {
+        await vTransceiver.sender.replaceTrack(vTrack);
+        vTransceiver.direction = 'sendrecv';
+      }
+      await negotiatePeer(msg.from, pc);
+    }
   } else if (msg.type === 'chat') {
     appendChatMessage(msg.id, cleanDisplayName(msg.name), String(msg.text || ''));
   } else if (msg.type === 'video-sync') {
@@ -1374,6 +1367,7 @@ async function leaveRoom() {
   selfCard.classList.add('is-muted');
   selfCard.classList.remove('is-speaking', 'has-cam');
   selfCard.querySelector('.person-state').textContent = 'Mikrofon hazırlanıyor';
+  roomError.textContent = '';
   retryMicButton.classList.add('hidden');
   micButton.disabled = true;
   muted = true;

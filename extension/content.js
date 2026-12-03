@@ -44,7 +44,9 @@
   }
 
   function findPrimaryVideo() {
-    const videos = Array.from(document.querySelectorAll('video')).filter(v => v.readyState > 0 || v.src || v.currentSrc);
+    const videos = Array.from(document.querySelectorAll('video')).filter(
+      v => (v.readyState > 0 || v.src || v.currentSrc) && v.clientWidth > 0 && v.clientHeight > 0
+    );
     if (!videos.length) return null;
     videos.sort((a, b) => (b.clientWidth * b.clientHeight) - (a.clientWidth * a.clientHeight));
     return videos[0];
