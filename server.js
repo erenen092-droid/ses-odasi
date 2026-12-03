@@ -208,11 +208,9 @@ wss.on('connection', ws => {
       for (const peer of rooms.get(ws.room) || []) {
         if (peer !== ws) send(peer, payload);
       }
-    } else if (['offer', 'answer', 'ice', 'request-video'].includes(msg.type) && typeof msg.to === 'string') {
+    } else if (['offer', 'answer', 'ice'].includes(msg.type) && typeof msg.to === 'string') {
       const peer = [...(rooms.get(ws.room) || [])].find(candidate => candidate.id === msg.to && !candidate.isExtension);
-      if (peer) send(peer, { type: msg.type, from: ws.id, data: msg.data ?? null });
-    } else if (msg.type === 'ping' || msg.type === 'keepalive') {
-      ws.isAlive = true;
+      if (peer) send(peer, { type: msg.type, from: ws.id, data: msg.data });
     } else if (msg.type === 'leave') {
       removeFromRoom(ws);
     }

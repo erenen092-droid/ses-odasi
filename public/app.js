@@ -204,11 +204,8 @@ function buildNoiseSuppressedStream(inputStream, mode) {
     const holdTicks = mode === 'aggressive' ? 8 : 11;
 
     const gateTimer = setInterval(() => {
-      if (!ctx || ctx.state === 'closed') return;
-      if (muted || ctx.state !== 'running') {
-        if (ctx.state === 'running') {
-          try { gateGain.gain.setTargetAtTime(1, ctx.currentTime, 0.02); } catch {}
-        }
+      if (muted || !ctx || ctx.state !== 'running') {
+        gateGain.gain.setTargetAtTime(1, ctx.currentTime, 0.02);
         voiceFrames = 0;
         holdCounter = 0;
         return;
@@ -474,6 +471,71 @@ function updateCameraGridVisibility() {
   cameraGrid.classList.toggle('hidden', !hasTiles);
 }
 
+function createMirroredPipStream(sourceVideo) {
+  const canvas = document.createElement('canvas');
+  const w = sourceVideo.videoWidth || 640;
+  const h = sourceVideo.videoHeight || 360;
+  canvas.width = w;
+  canvas.height = h;
+  const ctx = canvas.getContext('2d');
+
+  const helperVideo = document.createElement('video');
+  helperVideo.muted = true;
+  helperVideo.playsInline = true;
+  helperVideo.autoplay = true;
+  helperVideo.srcObject = sourceVideo.srcObject;
+  helperVideo.play().catch(() => {});
+
+  let stopped = false;
+  let rafId = 0;
+
+  const drawFrame = () => {
+    if (stopped) return;
+    if (helperVideo.readyState >= 2 && ctx) {
+      const cw = helperVideo.videoWidth || w;
+      const ch = helperVideo.videoHeight || h;
+      if (canvas.width !== cw || canvas.height !== ch) {
+        canvas.width = cw;
+        canvas.height = ch;
+      }
+      ctx.save();
+      ctx.translate(cw, 0);
+      ctx.scale(-1, 1);
+      ctx.drawImage(helperVideo, 0, 0, cw, ch);
+      ctx.restore();
+    }
+    rafId = requestAnimationFrame(drawFrame);
+  };
+
+  rafId = requestAnimationFrame(drawFrame);
+  const stream = canvas.captureStream(24);
+
+  const cleanup = () => {
+    if (stopped) return;
+    stopped = true;
+    if (rafId) cancelAnimationFrame(rafId);
+    stream.getTracks().forEach(t => t.stop());
+    helperVideo.pause();
+    helperVideo.srcObject = null;
+  };
+
+  return { stream, cleanup };
+}
+
+let activePipCleanup = null;
+
+function cleanupActivePip() {
+  if (typeof activePipCleanup === 'function') {
+    const fn = activePipCleanup;
+    activePipCleanup = null;
+    fn();
+  }
+}
+
+document.addEventListener('leavepictureinpicture', () => {
+  cleanupActivePip();
+});
+
 function renderCamTile(key, labelText, stream, isSelf = false) {
   if (!cameraGrid) return;
   removeCamTile(key);
@@ -505,12 +567,32 @@ function renderCamTile(key, labelText, stream, isSelf = false) {
     try {
       if (document.pictureInPictureElement) {
         await document.exitPictureInPicture();
+        cleanupActivePip();
         return;
       }
-      if (document.pictureInPictureEnabled && video.requestPictureInPicture) {
+      if (!document.pictureInPictureEnabled) return;
+
+      if (isSelf) {
+        cleanupActivePip();
+        const { stream: mirroredStream, cleanup } = createMirroredPipStream(video);
+        const pipVideo = document.createElement('video');
+        pipVideo.muted = true;
+        pipVideo.playsInline = true;
+        pipVideo.autoplay = true;
+        pipVideo.srcObject = mirroredStream;
+        await pipVideo.play();
+        await pipVideo.requestPictureInPicture();
+        activePipCleanup = () => {
+          cleanup();
+          pipVideo.pause();
+          pipVideo.srcObject = null;
+        };
+      } else if (video.requestPictureInPicture) {
         await video.requestPictureInPicture();
       }
-    } catch {}
+    } catch {
+      cleanupActivePip();
+    }
   });
 
   tile.append(video, tag, pipBtn);
@@ -525,9 +607,6 @@ function removeCamTile(key) {
   if (existing) {
     const vid = existing.querySelector('video');
     if (vid) {
-      if (document.pictureInPictureElement === vid) {
-        document.exitPictureInPicture().catch(() => {});
-      }
       vid.pause();
       vid.srcObject = null;
     }
@@ -555,9 +634,7 @@ function syncCamButtonUI() {
 }
 
 function getVideoTransceiver(pc) {
-  return pc.getTransceivers().find(
-    t => t.receiver?.track?.kind === 'video' || t.sender?.track?.kind === 'video'
-  ) || null;
+  return pc.getTransceivers().find(t => t.receiver?.track?.kind === 'video') || null;
 }
 
 async function negotiatePeer(peerId, pc) {
@@ -634,6 +711,7 @@ async function enableCamera(deviceId = '') {
 async function disableCamera(notifyPeers = true) {
   const hadCam = camOn || Boolean(camStream);
   camOn = false;
+  cleanupActivePip();
   if (camStream) {
     camStream.getTracks().forEach(t => t.stop());
     camStream = null;
@@ -740,11 +818,7 @@ async function connect() {
     }
   });
 
-  socket.addEventListener('message', event => {
-    try {
-      handleMessage(JSON.parse(event.data));
-    } catch {}
-  });
+  socket.addEventListener('message', event => handleMessage(JSON.parse(event.data)));
 
   socket.addEventListener('close', () => {
     if (manualLeave || roomView.classList.contains('hidden')) return;
@@ -816,7 +890,7 @@ async function requestMicrophone(deviceId = '') {
             pc.addTrack(audioTrack, localStream);
           }
           if (myId && myId < peerId) {
-            await negotiatePeer(peerId, pc);
+            await createAndSendOffer(peerId, pc);
           }
         }
       }
@@ -881,10 +955,8 @@ function applyPeerCamUI(id, hasCam) {
     remoteVideoStreams.delete(id);
   } else {
     const existingStream = remoteVideoStreams.get(id);
-    if (existingStream && existingStream.getVideoTracks().some(t => t.readyState === 'live' && !t.muted)) {
+    if (existingStream && existingStream.getVideoTracks().some(t => t.readyState === 'live')) {
       renderCamTile(id, nameFor(id, peerNames.get(id)), existingStream, false);
-    } else {
-      send({ type: 'request-video', to: id });
     }
   }
 }
@@ -1010,18 +1082,11 @@ function makePeer(id, name, isMuted = null, hasCam = null) {
     } else if (event.track.kind === 'video') {
       const vStream = event.streams[0] || new MediaStream([event.track]);
       remoteVideoStreams.set(id, vStream);
-      if (peerCamOn.get(id) !== false) {
-        peerCamOn.set(id, true);
-        const card = document.querySelector(`[data-peer="${id}"]`);
-        if (card) card.classList.add('has-cam');
-        renderCamTile(id, nameFor(id, peerNames.get(id)), vStream, false);
-      }
+      peerCamOn.set(id, true);
+      const card = document.querySelector(`[data-peer="${id}"]`);
+      if (card) card.classList.add('has-cam');
+      renderCamTile(id, nameFor(id, peerNames.get(id)), vStream, false);
 
-      event.track.addEventListener('unmute', () => {
-        if (peerCamOn.get(id)) {
-          renderCamTile(id, nameFor(id, peerNames.get(id)), vStream, false);
-        }
-      });
       event.track.addEventListener('mute', () => {
         if (!peerCamOn.get(id)) removeCamTile(id);
       });
@@ -1204,16 +1269,6 @@ async function handleMessage(msg) {
       } else {
         await pc.setRemoteDescription(msg.data);
       }
-      if (camOn && camStream) {
-        const vTrack = camStream.getVideoTracks()[0];
-        const vTransceiver = getVideoTransceiver(pc);
-        if (vTrack && vTransceiver) {
-          if (vTransceiver.sender.track !== vTrack) {
-            await vTransceiver.sender.replaceTrack(vTrack);
-          }
-          vTransceiver.direction = 'sendrecv';
-        }
-      }
       await applyPendingCandidates(msg.from, pc);
       const answer = await pc.createAnswer();
       await pc.setLocalDescription(answer);
@@ -1268,17 +1323,6 @@ async function handleMessage(msg) {
     applyPeerMuteUI(msg.id, msg.muted);
   } else if (msg.type === 'peer-cam') {
     applyPeerCamUI(msg.id, msg.camOn);
-  } else if (msg.type === 'request-video') {
-    const pc = peers.get(msg.from);
-    if (pc && camOn && camStream) {
-      const vTrack = camStream.getVideoTracks()[0];
-      const vTransceiver = getVideoTransceiver(pc);
-      if (vTrack && vTransceiver) {
-        await vTransceiver.sender.replaceTrack(vTrack);
-        vTransceiver.direction = 'sendrecv';
-      }
-      await negotiatePeer(msg.from, pc);
-    }
   } else if (msg.type === 'chat') {
     appendChatMessage(msg.id, cleanDisplayName(msg.name), String(msg.text || ''));
   } else if (msg.type === 'video-sync') {
@@ -1367,7 +1411,6 @@ async function leaveRoom() {
   selfCard.classList.add('is-muted');
   selfCard.classList.remove('is-speaking', 'has-cam');
   selfCard.querySelector('.person-state').textContent = 'Mikrofon hazırlanıyor';
-  roomError.textContent = '';
   retryMicButton.classList.add('hidden');
   micButton.disabled = true;
   muted = true;
