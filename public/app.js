@@ -6,6 +6,7 @@ const codeInput = document.querySelector('#room-code');
 const people = document.querySelector('#people');
 const cameraGrid = document.querySelector('#camera-grid');
 const screenButton = document.querySelector('#screen-toggle');
+const deafenButton = document.querySelector('#deafen-toggle');
 const hostBadge = document.querySelector('#host-badge');
 const selfVolumeSlider = document.querySelector('#self-volume-slider');
 const selfVolumeValue = document.querySelector('#self-volume-value');
@@ -13,8 +14,15 @@ const camButton = document.querySelector('#cam-toggle');
 const micButton = document.querySelector('#mic-toggle');
 const statusText = document.querySelector('#connection-status');
 const roomLabel = document.querySelector('#room-label');
+const serverInitials = document.querySelector('#server-initials');
 const peopleCount = document.querySelector('#people-count');
 const syncBadge = document.querySelector('#sync-badge');
+const sidebarVoiceMembers = document.querySelector('#sidebar-voice-members');
+const dockAvatar = document.querySelector('#dock-avatar');
+const dockUsername = document.querySelector('#dock-username');
+const dockSubstatus = document.querySelector('#dock-substatus');
+const activeChannelTitle = document.querySelector('#active-channel-title');
+const activeChannelTopic = document.querySelector('#active-channel-topic');
 const nameInput = document.querySelector('#display-name');
 const volumeSlider = document.querySelector('#volume-slider');
 const volumeValue = document.querySelector('#volume-value');
@@ -53,6 +61,18 @@ const peerScreenOn = new Map();
 const remoteScreenStreams = new Map();
 let micRequestPromise = null;
 let muted = true;
+let deafened = false;
+let activeChannel = 'genel';
+const channelMessages = {
+  'genel': [],
+  'dizi-sinema': [],
+  'linkler': []
+};
+const CHANNEL_TOPICS = {
+  'genel': 'Sohbet & bildirimler',
+  'dizi-sinema': 'Birlikte izleme & sahne yorumları',
+  'linkler': 'Paylaşılan bağlantılar & klipler'
+};
 let selectedMicId = '';
 let selectedCamId = '';
 let selectedSpeakerId = '';
@@ -631,9 +651,9 @@ function syncCamButtonUI() {
   if (!camButton) return;
   camButton.classList.toggle('active', camOn);
   camButton.classList.toggle('off', !camOn);
-  camButton.innerHTML = camOn
-    ? '<span>📷</span><span>Kamerayı kapat</span>'
-    : '<span>📷</span><span>Kamerayı aç</span>';
+  camButton.textContent = '📷';
+  camButton.title = camOn ? 'Kamerayı kapat' : 'Kamerayı aç';
+  syncDockProfile();
 
   const selfCard = document.querySelector('.self-card');
   if (selfCard) {
@@ -700,9 +720,9 @@ function syncScreenButtonUI() {
   if (!screenButton) return;
   screenButton.classList.toggle('active', screenOn);
   screenButton.classList.toggle('off', !screenOn);
-  screenButton.innerHTML = screenOn
-    ? '<span>🖥️</span><span>Paylaşımı durdur</span>'
-    : '<span>🖥️</span><span>Ekran paylaş</span>';
+  screenButton.textContent = '🖥️';
+  screenButton.title = screenOn ? 'Ekran paylaşımını durdur' : 'Ekran paylaş';
+  syncDockProfile();
 
   const selfCard = document.querySelector('.self-card');
   if (selfCard) {
@@ -944,7 +964,13 @@ function showRoom(code, fromUserGesture = false) {
   history.pushState({}, '', `/?room=${encodeURIComponent(roomCode)}`);
   home.classList.add('hidden');
   roomView.classList.remove('hidden');
-  roomLabel.textContent = `ODA · ${roomCode.toUpperCase()}`;
+  roomLabel.textContent = `Sunucu · ${roomCode.toUpperCase()}`;
+  if (serverInitials) serverInitials.textContent = roomCode.slice(0, 2).toUpperCase();
+  channelMessages['genel'] = [];
+  channelMessages['dizi-sinema'] = [];
+  channelMessages['linkler'] = [];
+  switchChannel('genel');
+  syncDockProfile();
   syncBadge.classList.add('hidden');
   roomError.textContent = '';
   chatMessages.innerHTML = '';
@@ -1122,6 +1148,7 @@ function applyPeerMuteUI(id, isMuted) {
       st.textContent = peerCamOn.get(id) ? 'Kamera açık' : 'Sohbette';
     }
   }
+  renderSidebarVoiceMembers();
 }
 
 function applyPeerCamUI(id, hasCam) {
@@ -1149,8 +1176,71 @@ function applyPeerCamUI(id, hasCam) {
 function updateAudioElementVolume(id) {
   const audio = remoteAudio.get(id);
   if (!audio) return;
+  if (deafened) {
+    audio.volume = 0;
+    return;
+  }
   const pVol = peerVolumes.get(id) ?? 1;
   audio.volume = Math.max(0, Math.min(1, masterVolume * pVol));
+}
+
+function renderSidebarVoiceMembers() {
+  if (!sidebarVoiceMembers) return;
+  sidebarVoiceMembers.innerHTML = '';
+
+  const addRow = (id, name, isMutedFlag, isCamFlag, isScreenFlag, isSelfRow = false) => {
+    const row = document.createElement('div');
+    row.className = 'sv-member';
+    row.dataset.svPeer = id;
+
+    const palette = colorForUser(isSelfRow ? (myId || name) : id, name);
+    const dot = document.createElement('span');
+    dot.className = 'sv-dot';
+    dot.style.background = palette.avatarBg;
+    dot.textContent = (name || 'M')[0].toLocaleUpperCase('tr-TR');
+
+    const label = document.createElement('span');
+    label.className = 'sv-name';
+    label.textContent = isSelfRow ? `${name} (Sen)` : name;
+
+    const icons = document.createElement('span');
+    icons.className = 'sv-icons';
+    if (isMutedFlag) icons.textContent += '🔇';
+    if (isCamFlag) icons.textContent += '📷';
+    if (isScreenFlag) icons.textContent += '🖥️';
+
+    row.append(dot, label, icons);
+    sidebarVoiceMembers.append(row);
+  };
+
+  addRow('self', currentDisplayName, muted, camOn, screenOn, true);
+  for (const id of peers.keys()) {
+    addRow(
+      id,
+      nameFor(id, peerNames.get(id)),
+      Boolean(peerMutes.get(id)),
+      Boolean(peerCamOn.get(id)),
+      Boolean(peerScreenOn.get(id)),
+      false
+    );
+  }
+}
+
+function syncDockProfile() {
+  if (dockUsername) dockUsername.textContent = currentDisplayName;
+  if (dockAvatar) {
+    dockAvatar.textContent = currentDisplayName[0].toLocaleUpperCase('tr-TR');
+    const palette = colorForUser(myId || currentDisplayName, currentDisplayName);
+    dockAvatar.style.background = palette.avatarBg;
+  }
+  if (dockSubstatus) {
+    if (deafened) dockSubstatus.textContent = 'Sağırlaştırıldı';
+    else if (screenOn) dockSubstatus.textContent = 'Ekran paylaşılıyor';
+    else if (camOn) dockSubstatus.textContent = 'Kamera açık';
+    else if (muted) dockSubstatus.textContent = 'Mikrofon kapalı';
+    else dockSubstatus.textContent = 'Seste aktif';
+  }
+  renderSidebarVoiceMembers();
 }
 
 function updateSelfColors() {
@@ -1223,7 +1313,8 @@ function addPerson(id, providedName, isMuted = null, hasCam = null) {
 
 function updateCount() {
   const n = people.querySelectorAll('.person-card').length;
-  peopleCount.textContent = `${n} kişi`;
+  peopleCount.textContent = `${n}/8`;
+  renderSidebarVoiceMembers();
 }
 
 function makePeer(id, name, isMuted = null, hasCam = null) {
@@ -1370,22 +1461,30 @@ function setMasterVolume(value) {
   for (const id of remoteAudio.keys()) updateAudioElementVolume(id);
 }
 
-function appendChatMessage(senderId, name, text) {
+function renderChatItemToDom(item) {
+  if (item.kind === 'sync') {
+    const line = document.createElement('div');
+    line.className = 'chat-line system-sync';
+    line.textContent = item.text;
+    chatMessages.append(line);
+    return;
+  }
+
   const line = document.createElement('div');
   line.className = 'chat-line';
 
-  const palette = colorForUser(senderId, name);
+  const palette = colorForUser(item.senderId, item.name);
   const author = document.createElement('span');
   author.className = 'chat-author';
   author.style.color = palette.text;
-  author.textContent = `${name}:`;
+  author.textContent = item.name;
   line.append(author);
 
   const textWrap = document.createElement('span');
   textWrap.className = 'chat-text';
 
   const urlRegex = /(https?:\/\/[^\s]+)/g;
-  const parts = text.split(urlRegex);
+  const parts = item.text.split(urlRegex);
   for (const part of parts) {
     if (/^https?:\/\//.test(part)) {
       const a = document.createElement('a');
@@ -1401,22 +1500,52 @@ function appendChatMessage(senderId, name, text) {
 
   line.append(textWrap);
   chatMessages.append(line);
+}
+
+function switchChannel(ch) {
+  const target = channelMessages[ch] ? ch : 'genel';
+  activeChannel = target;
+  document.querySelectorAll('.channel-item[data-channel]').forEach(btn => {
+    btn.classList.toggle('active', btn.dataset.channel === target);
+  });
+  if (activeChannelTitle) activeChannelTitle.textContent = target;
+  if (activeChannelTopic) activeChannelTopic.textContent = CHANNEL_TOPICS[target] || '';
+  if (chatInput) chatInput.placeholder = `#${target} kanalına mesaj gönder…`;
+
+  chatMessages.innerHTML = '';
+  for (const item of channelMessages[target]) {
+    renderChatItemToDom(item);
+  }
   chatMessages.scrollTop = chatMessages.scrollHeight;
+}
+
+function appendChatMessage(senderId, name, text, channel = 'genel') {
+  const ch = channelMessages[channel] ? channel : 'genel';
+  const item = { kind: 'msg', senderId, name, text };
+  channelMessages[ch].push(item);
+  if (channelMessages[ch].length > 80) channelMessages[ch].shift();
+
+  if (ch === activeChannel) {
+    renderChatItemToDom(item);
+    chatMessages.scrollTop = chatMessages.scrollHeight;
+  }
 }
 
 function appendSystemSyncLog(msg) {
   if (msg.silent) return;
   syncBadge.classList.remove('hidden');
-  const line = document.createElement('div');
-  line.className = 'chat-line system-sync';
   const actionLabel = msg.action === 'play'
     ? 'videoyu başlattı'
     : msg.action === 'pause'
       ? 'videoyu duraklattı'
       : 'videoyu sardı';
-  line.textContent = `🎬 ${cleanDisplayName(msg.name)} ${actionLabel} (${formatTimestamp(msg.currentTime)})`;
-  chatMessages.append(line);
-  chatMessages.scrollTop = chatMessages.scrollHeight;
+  const lineText = `🎬 ${cleanDisplayName(msg.name)} ${actionLabel} (${formatTimestamp(msg.currentTime)})`;
+  const item = { kind: 'sync', text: lineText };
+  channelMessages['dizi-sinema'].push(item);
+  if (activeChannel === 'dizi-sinema' || activeChannel === 'genel') {
+    renderChatItemToDom(item);
+    chatMessages.scrollTop = chatMessages.scrollHeight;
+  }
 }
 
 async function handleMessage(msg) {
@@ -1434,6 +1563,12 @@ async function handleMessage(msg) {
     hostId = msg.hostId || '';
     updateHostUI();
     updateSelfColors();
+    syncDockProfile();
+    if (Array.isArray(msg.history)) {
+      for (const h of msg.history) {
+        appendChatMessage(h.id, cleanDisplayName(h.name), String(h.text || ''), h.channel || 'genel');
+      }
+    }
     setStatus(msg.peers.length ? 'Arkadaşların bağlanıyor…' : 'Oda hazır · bağlantıyı arkadaşlarına gönder');
 
     for (const entry of msg.peers) {
@@ -1534,7 +1669,7 @@ async function handleMessage(msg) {
     roomError.textContent = msg.reason || 'Odadan çıkarıldın.';
     leaveRoom();
   } else if (msg.type === 'chat') {
-    appendChatMessage(msg.id, cleanDisplayName(msg.name), String(msg.text || ''));
+    appendChatMessage(msg.id, cleanDisplayName(msg.name), String(msg.text || ''), msg.channel || 'genel');
   } else if (msg.type === 'video-sync') {
     appendSystemSyncLog(msg);
   }
@@ -1560,9 +1695,8 @@ function setMuted(value, playFeedback = true) {
     localStream.getAudioTracks().forEach(track => { track.enabled = !muted; });
   }
   micButton.classList.toggle('muted', muted);
-  micButton.innerHTML = muted
-    ? '<span class="mic-symbol">♩</span><span>Mikrofonu aç</span>'
-    : '<span class="mic-symbol">♩</span><span>Mikrofon açık</span>';
+  micButton.textContent = muted ? '🔇' : '🎙️';
+  micButton.title = muted ? 'Mikrofonu aç (M)' : 'Mikrofonu kapat (M)';
 
   const selfCard = document.querySelector('.self-card');
   if (selfCard) {
@@ -1577,7 +1711,25 @@ function setMuted(value, playFeedback = true) {
   if (changed && playFeedback) {
     playTone(muted ? 'mute' : 'unmute');
   }
-  send({ type: 'mute-state', muted });
+  syncDockProfile();
+  send({ type: 'mute-state', muted, deafened });
+}
+
+function setDeafened(value) {
+  deafened = Boolean(value);
+  if (deafenButton) {
+    deafenButton.classList.toggle('deafened', deafened);
+    deafenButton.title = deafened ? 'Sağırlaştırmayı kapat' : 'Sağırlaştır (Tüm Sesleri Kapat)';
+  }
+  for (const id of remoteAudio.keys()) {
+    updateAudioElementVolume(id);
+  }
+  if (deafened && !muted) {
+    setMuted(true, false);
+  } else {
+    syncDockProfile();
+    send({ type: 'mute-state', muted, deafened });
+  }
 }
 
 function stopMicTest() {
@@ -1628,11 +1780,36 @@ async function leaveRoom() {
   micButton.disabled = true;
   muted = true;
   micButton.classList.add('muted');
-  micButton.innerHTML = '<span class="mic-symbol">♩</span><span>Mikrofonu aç</span>';
+  micButton.textContent = '🎙️';
   updateCount();
 }
 
 document.querySelector('#create-room').addEventListener('click', () => showRoom(makeCode(), true));
+
+document.querySelectorAll('.channel-item[data-channel]').forEach(btn => {
+  btn.addEventListener('click', () => switchChannel(btn.dataset.channel));
+});
+
+document.querySelector('#toggle-settings-btn')?.addEventListener('click', () => {
+  const drawer = document.querySelector('#settings-drawer');
+  const chev = document.querySelector('#settings-chevron');
+  if (!drawer) return;
+  const hidden = drawer.classList.toggle('hidden');
+  if (chev) chev.textContent = hidden ? '▾' : '▴';
+});
+
+document.querySelector('#rail-new-room')?.addEventListener('click', () => {
+  if (!roomView.classList.contains('hidden')) {
+    leaveRoom();
+  }
+  showRoom(makeCode(), true);
+});
+
+deafenButton?.addEventListener('click', () => {
+  getAudioContext();
+  setDeafened(!deafened);
+});
+
 document.querySelector('#join-form').addEventListener('submit', event => {
   event.preventDefault();
   const code = codeInput.value.trim().toLowerCase();
@@ -1749,6 +1926,7 @@ document.querySelector('#name-form').addEventListener('submit', event => {
   const selfCamTag = cameraGrid?.querySelector('[data-cam-key="self"] .cam-tag');
   if (selfCamTag) selfCamTag.textContent = `📷 ${currentDisplayName} (Sen)`;
   updateSelfColors();
+  syncDockProfile();
   send({ type: 'set-name', name: currentDisplayName });
 });
 
@@ -1756,7 +1934,7 @@ chatForm.addEventListener('submit', event => {
   event.preventDefault();
   const text = chatInput.value.trim();
   if (!text) return;
-  send({ type: 'chat', text });
+  send({ type: 'chat', channel: activeChannel, text });
   chatInput.value = '';
 });
 
