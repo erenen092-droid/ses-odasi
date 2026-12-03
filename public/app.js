@@ -498,14 +498,87 @@ function renderCamTile(key, labelText, stream, isSelf = false) {
   pipBtn.className = 'cam-pip-btn';
   pipBtn.textContent = 'PiP';
   pipBtn.title = 'Dizi izlerken pencere üstünde tut';
+  let pipCanvas = null;
+  let pipRaf = null;
+  let pipStream = null;
+  let pipSourceVideo = null;
+
+  const stopPipMirrorHelper = () => {
+    if (pipRaf) {
+      cancelAnimationFrame(pipRaf);
+      pipRaf = null;
+    }
+    if (pipStream) {
+      pipStream.getTracks().forEach(t => t.stop());
+      pipStream = null;
+    }
+    if (pipSourceVideo) {
+      pipSourceVideo.pause();
+      pipSourceVideo.srcObject = null;
+      pipSourceVideo.remove();
+      pipSourceVideo = null;
+    }
+    pipCanvas = null;
+  };
+
+  video.addEventListener('leavepictureinpicture', stopPipMirrorHelper);
+
   pipBtn.addEventListener('click', async () => {
     try {
-      if (document.pictureInPictureElement === video) {
+      if (document.pictureInPictureElement) {
         await document.exitPictureInPicture();
-      } else if (document.pictureInPictureEnabled && video.requestPictureInPicture) {
+        return;
+      }
+      if (!document.pictureInPictureEnabled || !video.requestPictureInPicture) return;
+
+      if (isSelf) {
+        stopPipMirrorHelper();
+        pipCanvas = document.createElement('canvas');
+        const w = video.videoWidth || 640;
+        const h = video.videoHeight || 360;
+        pipCanvas.width = w;
+        pipCanvas.height = h;
+        const ctx = pipCanvas.getContext('2d');
+
+        pipSourceVideo = document.createElement('video');
+        pipSourceVideo.muted = true;
+        pipSourceVideo.playsInline = true;
+        pipSourceVideo.srcObject = stream;
+        await pipSourceVideo.play().catch(() => {});
+
+        const drawFrame = () => {
+          if (!pipCanvas || !ctx || !pipSourceVideo) return;
+          if (pipSourceVideo.videoWidth && pipSourceVideo.videoHeight) {
+            if (pipCanvas.width !== pipSourceVideo.videoWidth || pipCanvas.height !== pipSourceVideo.videoHeight) {
+              pipCanvas.width = pipSourceVideo.videoWidth;
+              pipCanvas.height = pipSourceVideo.videoHeight;
+            }
+          }
+          ctx.save();
+          ctx.drawImage(pipSourceVideo, 0, 0, pipCanvas.width, pipCanvas.height);
+          ctx.restore();
+          pipRaf = requestAnimationFrame(drawFrame);
+        };
+        drawFrame();
+
+        pipStream = pipCanvas.captureStream(24);
+        const helperVideo = document.createElement('video');
+        helperVideo.muted = true;
+        helperVideo.playsInline = true;
+        helperVideo.srcObject = pipStream;
+        document.body.append(helperVideo);
+        await helperVideo.play();
+        await helperVideo.requestPictureInPicture();
+        helperVideo.addEventListener('leavepictureinpicture', () => {
+          stopPipMirrorHelper();
+          helperVideo.remove();
+        }, { once: true });
+      } else {
         await video.requestPictureInPicture();
       }
-    } catch {}
+    } catch {
+      stopPipMirrorHelper();
+    }
   });
 
   tile.append(video, tag, pipBtn);
