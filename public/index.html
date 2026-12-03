@@ -4,6 +4,12 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="theme-color" content="#0b0d13">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+  <link rel="manifest" href="/manifest.webmanifest">
+  <link rel="icon" href="/icons/icon.svg" type="image/svg+xml">
+  <link rel="apple-touch-icon" href="/icons/icon-192.png">
   <title>Ses Odası — Özel Kulüp &amp; Birlikte İzleme Alanı</title>
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
@@ -25,11 +31,17 @@
           <span class="brand-mark">◖</span>
           <span>ses<span class="brand-light">odası</span></span>
         </a>
-        <div class="top-note">
-          <span class="status-dot"></span>
-          <span>Özel Kulüp · Hesapsız &amp; Anında</span>
+        <div class="top-actions">
+          <button id="install-app" class="install-btn" type="button" aria-describedby="install-help">
+            <span aria-hidden="true">↓</span> Uygulamayı yükle
+          </button>
+          <div class="top-note">
+            <span class="status-dot"></span>
+            <span>Özel Kulüp · Hesapsız &amp; Anında</span>
+          </div>
         </div>
       </header>
+      <p id="install-help" class="install-help" role="status" aria-live="polite"></p>
 
       <div class="hero-view">
         <div class="hero-copy">

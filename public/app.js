@@ -2079,3 +2079,43 @@ document.querySelector('#server-name-form')?.addEventListener('submit', e => {
   if (serverInitials) serverInitials.textContent = customServerName.slice(0, 2).toUpperCase();
   send({ type: 'set-server-meta', serverName: customServerName });
 });
+
+
+// PWA yükleme ve uygulama kabuğu
+const installButton = document.querySelector('#install-app');
+const installHelp = document.querySelector('#install-help');
+let installPromptEvent = null;
+const appIsInstalled = window.matchMedia?.('(display-mode: standalone)')?.matches || navigator.standalone === true;
+if (appIsInstalled && installButton) installButton.hidden = true;
+
+window.addEventListener('beforeinstallprompt', event => {
+  event.preventDefault();
+  installPromptEvent = event;
+  if (installButton) installButton.hidden = false;
+});
+
+installButton?.addEventListener('click', async () => {
+  if (installPromptEvent) {
+    installPromptEvent.prompt();
+    const choice = await installPromptEvent.userChoice;
+    installPromptEvent = null;
+    if (choice.outcome === 'accepted') {
+      installButton.hidden = true;
+      if (installHelp) installHelp.textContent = 'Ses Odası yükleniyor…';
+    }
+    return;
+  }
+  const isAppleMobile = /iphone|ipad|ipod/i.test(navigator.userAgent);
+  if (installHelp) installHelp.textContent = isAppleMobile
+    ? 'Paylaş düğmesine dokunup “Ana Ekrana Ekle”yi seç.'
+    : 'Tarayıcı menüsünü açıp “Uygulamayı yükle” veya “Bu siteyi uygulama olarak yükle” seçeneğini seç.';
+});
+
+window.addEventListener('appinstalled', () => {
+  if (installButton) installButton.hidden = true;
+  if (installHelp) installHelp.textContent = 'Ses Odası uygulaması yüklendi.';
+});
+
+if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.hostname === 'localhost' || location.hostname === '127.0.0.1')) {
+  window.addEventListener('load', () => navigator.serviceWorker.register('/sw.js').catch(() => {}));
+}

@@ -645,3 +645,15 @@ h1{font-size:clamp(44px,5.2vw,68px);line-height:1.04;letter-spacing:-3px;margin:
   .chat-form{gap:6px;padding-inline:9px}
   .chat-form button{padding-inline:11px}
 }
+
+
+/* Installable app controls */
+.top-actions{display:flex;align-items:center;gap:12px}
+.install-btn{height:36px;padding:0 13px;border:1px solid #8378ff66;border-radius:9px;background:#7568ff20;color:#e9e7ff;font:600 11.5px "DM Sans",sans-serif;cursor:pointer;white-space:nowrap;transition:background .15s,border-color .15s}
+.install-btn:hover{background:#7568ff35;border-color:#a49bff}
+.install-btn span{font-size:15px;margin-right:4px}
+.install-btn[hidden]{display:none}
+.install-help{margin:0;text-align:right;color:#aeb8ce;font-size:11px;line-height:1.5}
+.install-help:empty{display:none}
+@media(max-width:780px){.top-actions{gap:7px}.install-btn{height:32px;padding:0 9px;font-size:10px}.top-note{max-width:190px}}
+@media(max-width:420px){.top-actions{gap:5px}.top-note{width:22px;min-width:22px;max-width:22px;padding:7px;justify-content:center}.top-note>span:last-child{display:none}.install-btn{font-size:9.5px;padding-inline:7px}}
