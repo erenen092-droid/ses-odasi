@@ -58,6 +58,9 @@ let screenRequestPromise = null;
 let hostId = '';
 
 const peerScreenOn = new Map();
+const peerStatuses = new Map();
+let currentMood = '';
+let customServerName = '';
 const remoteScreenStreams = new Map();
 let micRequestPromise = null;
 let muted = true;
@@ -675,6 +678,10 @@ function updateHostUI() {
   if (hostBadge) {
     hostBadge.classList.toggle('hidden', !amHost);
   }
+  const serverNameForm = document.querySelector('#server-name-form');
+  if (serverNameForm) {
+    serverNameForm.classList.toggle('hidden', !amHost);
+  }
   document.querySelectorAll('.person-card[data-peer]').forEach(card => {
     const peerId = card.dataset.peer;
     let actions = card.querySelector('.host-actions');
@@ -964,7 +971,7 @@ function showRoom(code, fromUserGesture = false) {
   history.pushState({}, '', `/?room=${encodeURIComponent(roomCode)}`);
   home.classList.add('hidden');
   roomView.classList.remove('hidden');
-  roomLabel.textContent = `Sunucu · ${roomCode.toUpperCase()}`;
+  roomLabel.textContent = `Alan · ${roomCode.toUpperCase()}`;
   if (serverInitials) serverInitials.textContent = roomCode.slice(0, 2).toUpperCase();
   channelMessages['genel'] = [];
   channelMessages['dizi-sinema'] = [];
@@ -1271,6 +1278,21 @@ function addPerson(id, providedName, isMuted = null, hasCam = null) {
   if (isMuted ?? peerMutes.get(id)) card.classList.add('is-muted');
   if (hasCam ?? peerCamOn.get(id)) card.classList.add('has-cam');
 
+  const topBadges = document.createElement('div');
+  topBadges.className = 'card-top-badges';
+
+  const rolePill = document.createElement('span');
+  rolePill.className = 'card-role-pill';
+  rolePill.textContent = id === hostId ? '👑 Kurucu' : 'Üye';
+
+  const moodPill = document.createElement('span');
+  moodPill.className = 'card-mood-pill';
+  const initialMood = peerStatuses.get(id) || '🟢 Müsait';
+  peerStatuses.set(id, initialMood);
+  moodPill.textContent = initialMood;
+
+  topBadges.append(rolePill, moodPill);
+
   const avatar = document.createElement('div');
   avatar.className = 'avatar';
   avatar.style.background = palette.avatarBg;
@@ -1305,7 +1327,7 @@ function addPerson(id, providedName, isMuted = null, hasCam = null) {
   });
   volWrap.append(volRange);
 
-  card.append(avatar, label, state, volWrap);
+  card.append(topBadges, avatar, label, state, volWrap);
   people.append(card);
   updateHostUI();
   updateCount();
@@ -1561,6 +1583,17 @@ async function handleMessage(msg) {
     roomError.textContent = '';
     myId = msg.id;
     hostId = msg.hostId || '';
+    if (Array.isArray(msg.peers)) {
+      for (const p of msg.peers) {
+        if (p?.id && p?.statusText) peerStatuses.set(p.id, String(p.statusText));
+      }
+    }
+    if (msg.serverName) {
+      customServerName = msg.serverName;
+      roomLabel.textContent = customServerName;
+      const snInput = document.querySelector('#server-name-input');
+      if (snInput) snInput.value = customServerName;
+    }
     updateHostUI();
     updateSelfColors();
     syncDockProfile();
@@ -1580,6 +1613,7 @@ async function handleMessage(msg) {
       }
     }
   } else if (msg.type === 'peer-joined') {
+    if (msg.statusText) peerStatuses.set(msg.id, String(msg.statusText));
     playTone('join');
     const pc = makePeer(msg.id, msg.name, msg.muted, msg.camOn);
     setStatus('Bir arkadaşın odaya katıldı…');
@@ -1657,6 +1691,23 @@ async function handleMessage(msg) {
   } else if (msg.type === 'host-changed') {
     hostId = msg.hostId || '';
     updateHostUI();
+    document.querySelectorAll('.person-card[data-peer]').forEach(c => {
+      const rp = c.querySelector('.card-role-pill');
+      if (rp) rp.textContent = c.dataset.peer === hostId ? '👑 Kurucu' : 'Üye';
+    });
+  } else if (msg.type === 'server-meta') {
+    if (msg.serverName) {
+      customServerName = msg.serverName;
+      roomLabel.textContent = customServerName;
+    }
+  } else if (msg.type === 'peer-status') {
+    const moodText = String(msg.statusText || '').trim() || '🟢 Müsait';
+    peerStatuses.set(msg.id, moodText);
+    const card = document.querySelector(`[data-peer="${msg.id}"]`);
+    const pill = card?.querySelector('.card-mood-pill');
+    if (pill) pill.textContent = moodText;
+  } else if (msg.type === 'reaction') {
+    spawnFloatingReaction(msg.emoji, cleanDisplayName(msg.name));
   } else if (msg.type === 'peer-cam') {
     applyPeerCamUI(msg.id, msg.camOn);
   } else if (msg.type === 'peer-screen') {
@@ -1966,3 +2017,65 @@ const initialRoom = new URLSearchParams(location.search).get('room');
 if (initialRoom && /^[a-z0-9-]{4,6}$/i.test(initialRoom)) {
   showRoom(initialRoom, false);
 }
+
+
+function spawnFloatingReaction(emoji, senderName) {
+  const overlay = document.querySelector('#reaction-overlay');
+  if (!overlay || !emoji) return;
+  const el = document.createElement('div');
+  el.className = 'floating-reaction';
+  const leftPct = 12 + Math.floor(Math.random() * 72);
+  el.style.left = `${leftPct}%`;
+
+  const em = document.createElement('span');
+  em.className = 'fr-emoji';
+  em.textContent = emoji;
+
+  const nm = document.createElement('span');
+  nm.textContent = senderName;
+
+  el.append(em, nm);
+  overlay.append(el);
+  setTimeout(() => el.remove(), 2700);
+}
+
+document.querySelectorAll('.react-btn').forEach(btn => {
+  btn.addEventListener('click', () => {
+    const emoji = btn.dataset.emoji;
+    if (!emoji) return;
+    spawnFloatingReaction(emoji, currentDisplayName);
+    send({ type: 'reaction', emoji });
+  });
+});
+
+document.querySelectorAll('.chat-emoji-btn').forEach(btn => {
+  btn.addEventListener('click', () => {
+    const ins = btn.dataset.insert;
+    if (!ins || !chatInput) return;
+    chatInput.value = `${chatInput.value}${ins}`;
+    chatInput.focus();
+  });
+});
+
+document.querySelectorAll('.mood-pill').forEach(pill => {
+  pill.addEventListener('click', () => {
+    document.querySelectorAll('.mood-pill').forEach(p => p.classList.remove('active'));
+    pill.classList.add('active');
+    currentMood = pill.dataset.mood || '';
+    const selfBadge = document.querySelector('#self-mood-badge');
+    if (selfBadge) selfBadge.textContent = currentMood || '🟢 Müsait';
+    send({ type: 'set-status', statusText: currentMood });
+  });
+});
+
+document.querySelector('#server-name-form')?.addEventListener('submit', e => {
+  e.preventDefault();
+  if (!isHost()) return;
+  const input = document.querySelector('#server-name-input');
+  const val = String(input?.value || '').trim().slice(0, 32);
+  if (!val) return;
+  customServerName = val;
+  roomLabel.textContent = customServerName;
+  if (serverInitials) serverInitials.textContent = customServerName.slice(0, 2).toUpperCase();
+  send({ type: 'set-server-meta', serverName: customServerName });
+});

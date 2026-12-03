@@ -3,16 +3,22 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <meta name="theme-color" content="#1e1f22">
-  <title>Ses Odası — Özel Discord Sunucun</title>
+  <meta name="theme-color" content="#0b0d13">
+  <title>Ses Odası — Özel Kulüp &amp; Birlikte İzleme Alanı</title>
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;600;700&family=Manrope:wght@600;700;800&display=swap" rel="stylesheet">
   <link rel="stylesheet" href="/style.css">
 </head>
 <body>
+  <div class="ambient-mesh" aria-hidden="true">
+    <span class="mesh-orb orb-1"></span>
+    <span class="mesh-orb orb-2"></span>
+    <span class="mesh-orb orb-3"></span>
+  </div>
+
   <main class="shell" id="app-shell">
-    <!-- ANA SAYFA (SUNUCU SEÇİMİ) -->
+    <!-- ANA SAYFA -->
     <section id="home" class="home-wrapper">
       <header class="topbar">
         <a class="brand" href="/" aria-label="Ses Odası ana sayfa">
@@ -21,27 +27,27 @@
         </a>
         <div class="top-note">
           <span class="status-dot"></span>
-          <span>Özel Sunucu · Hesapsız &amp; Ücretsiz</span>
+          <span>Özel Kulüp · Hesapsız &amp; Anında</span>
         </div>
       </header>
 
       <div class="hero-view">
         <div class="hero-copy">
-          <div class="eyebrow"><span class="eyebrow-line"></span> ARKADAŞ SUNUCUN</div>
-          <h1>Kendi Discord<br><span>sunucunu aç.</span></h1>
-          <p class="intro">Ses kanalı, kamera, ekran paylaşımı, metin kanalları ve tarayıcı eklentisiyle birlikte dizi izleme tek sunucuda.</p>
+          <div class="eyebrow"><span class="eyebrow-line"></span> ARKADAŞ KULÜBÜN</div>
+          <h1>Kendi özel<br><span>kulübünü kur.</span></h1>
+          <p class="intro">Ses kanalı, kamera, ekran paylaşımı, temalı sohbet odaları, anlık tepkiler ve tarayıcı eklentisiyle birlikte dizi izleme tek alanda.</p>
           <div class="join-card">
             <button id="create-room" class="primary-btn" type="button">
               <span class="button-icon">＋</span>
-              <span>Yeni sunucu oluştur</span>
+              <span>Yeni kulüp alanı aç</span>
               <span class="arrow">↗</span>
             </button>
             <div class="separator"><span></span> ya da davet kodu gir <span></span></div>
             <form id="join-form" class="join-form">
-              <label for="room-code">Sunucu davet kodu</label>
+              <label for="room-code">Kulüp davet kodu</label>
               <div class="join-row">
                 <input id="room-code" maxlength="6" placeholder="ör. a7k2pz" autocomplete="off" spellcheck="false">
-                <button type="submit" aria-label="Sunucuya katıl">Katıl <span>→</span></button>
+                <button type="submit" aria-label="Kulübe katıl">Katıl <span>→</span></button>
               </div>
             </form>
             <p id="home-error" class="error-text" aria-live="polite"></p>
@@ -50,56 +56,58 @@
         </div>
 
         <div class="hero-art" aria-hidden="true">
-          <div class="discord-preview-card">
-            <div class="dp-rail">
-              <span class="dp-icon active">◖</span>
-              <span class="dp-icon">🎬</span>
-              <span class="dp-icon">🎮</span>
+          <div class="club-preview-card">
+            <div class="cp-rail">
+              <span class="cp-icon active">◖</span>
+              <span class="cp-icon">🎬</span>
+              <span class="cp-icon">🎧</span>
             </div>
-            <div class="dp-sidebar">
-              <div class="dp-server-title">Bizim Sunucu ▾</div>
-              <div class="dp-cat">METİN KANALLARI</div>
-              <div class="dp-ch active"># genel</div>
-              <div class="dp-ch"># dizi-sinema</div>
-              <div class="dp-cat">SES KANALLARI</div>
-              <div class="dp-ch voice">🔊 Sohbet Odası</div>
-              <div class="dp-voice-user"><i class="dot"></i> Eren <span class="badge-live">CANLI</span></div>
-              <div class="dp-voice-user"><i class="dot"></i> Melis</div>
+            <div class="cp-sidebar">
+              <div class="cp-server-title">Gece Kulübü ✦</div>
+              <div class="cp-cat">SOHBET KANALLARI</div>
+              <div class="cp-ch active"># genel</div>
+              <div class="cp-ch"># dizi-sinema</div>
+              <div class="cp-ch"># linkler</div>
+              <div class="cp-cat">SES &amp; SAHNE</div>
+              <div class="cp-ch voice">🔊 Canlı Sahne</div>
+              <div class="cp-voice-user"><i class="dot"></i> Eren <span class="badge-live">YAYINDA</span></div>
+              <div class="cp-voice-user"><i class="dot"></i> Melis <span class="cp-mood">🍿 Dizi</span></div>
             </div>
-            <div class="dp-main">
-              <div class="dp-stage">
-                <div class="dp-tile">📷 Kamera + PiP</div>
-                <div class="dp-tile screen">🖥️ Ekran Paylaşımı</div>
+            <div class="cp-main">
+              <div class="cp-stage">
+                <div class="cp-tile">📷 Kamera + PiP</div>
+                <div class="cp-tile screen">🖥️ Ekran Paylaşımı</div>
               </div>
-              <div class="dp-dock">🎙️ &nbsp; 🎧 &nbsp; 📷 &nbsp; 🖥️ &nbsp; ⚙️</div>
+              <div class="cp-reactions">🔥 &nbsp; 😂 &nbsp; 🍿 &nbsp; 👏 &nbsp; ❤️</div>
+              <div class="cp-dock">🎙️ &nbsp; 🎧 &nbsp; 📷 &nbsp; 🖥️ &nbsp; ⚙️</div>
             </div>
           </div>
         </div>
       </div>
     </section>
 
-    <!-- DISCORD SUNUCU GÖRÜNÜMÜ -->
-    <section id="room" class="discord-app hidden">
-      <!-- 1. SOL SUNUCU ŞERİDİ (SERVER RAIL) -->
-      <nav class="server-rail" aria-label="Sunucular">
+    <!-- KULÜP / SUNUCU ÇALIŞMA ALANI -->
+    <section id="room" class="club-app hidden">
+      <!-- 1. SOL KULÜP ŞERİDİ -->
+      <nav class="server-rail" aria-label="Kulüpler">
         <a href="/" class="rail-item home-rail" title="Ana Sayfa">
           <span>◖</span>
         </a>
         <div class="rail-divider"></div>
-        <button type="button" class="rail-item active" id="active-server-icon" title="Aktif Sunucu">
+        <button type="button" class="rail-item active" id="active-server-icon" title="Aktif Kulüp">
           <span id="server-initials">SO</span>
         </button>
-        <button type="button" class="rail-item add-server" id="rail-new-room" title="Yeni Sunucu Oluştur">
+        <button type="button" class="rail-item add-server" id="rail-new-room" title="Yeni Kulüp Alanı Aç">
           <span>＋</span>
         </button>
       </nav>
 
-      <!-- 2. KANAL & SES LİSTESİ KENAR ÇUBUĞU (CHANNEL SIDEBAR) -->
+      <!-- 2. KANAL & SES KENAR ÇUBUĞU -->
       <aside class="channel-sidebar">
         <div class="server-header">
           <div class="server-title-wrap">
-            <span class="server-name" id="room-label">SUNUCU</span>
-            <span id="host-badge" class="host-badge hidden" title="Sunucu Kurucusu">👑 Kurucu</span>
+            <span class="server-name" id="room-label">ALAN</span>
+            <span id="host-badge" class="host-badge hidden" title="Alan Kurucusu">👑 Kurucu</span>
           </div>
           <button id="copy-link" class="invite-icon-btn" type="button" title="Davet Bağlantısını Kopyala">
             Davet ↗
@@ -107,10 +115,22 @@
         </div>
 
         <div class="sidebar-scroll">
-          <div class="channel-category">
-            <span>METİN KANALLARI</span>
+          <!-- Durum / Mod Seçici -->
+          <div class="mood-bar">
+            <span class="mood-label">Durumum</span>
+            <div class="mood-pills" id="mood-pills">
+              <button type="button" class="mood-pill active" data-mood="">🟢 Müsait</button>
+              <button type="button" class="mood-pill" data-mood="🍿 Dizi izliyor">🍿 Dizi</button>
+              <button type="button" class="mood-pill" data-mood="🎮 Oyunda">🎮 Oyun</button>
+              <button type="button" class="mood-pill" data-mood="🎧 Müzik dinliyor">🎧 Müzik</button>
+              <button type="button" class="mood-pill" data-mood="☕ Kısa mola">☕ Mola</button>
+            </div>
           </div>
-          <div class="channel-list" role="tablist" aria-label="Metin Kanalları">
+
+          <div class="channel-category">
+            <span>SOHBET KANALLARI</span>
+          </div>
+          <div class="channel-list" role="tablist" aria-label="Sohbet Kanalları">
             <button type="button" class="channel-item active" data-channel="genel">
               <span class="ch-hash">#</span>
               <span>genel</span>
@@ -126,13 +146,13 @@
           </div>
 
           <div class="channel-category">
-            <span>SES KANALLARI</span>
+            <span>SES &amp; SAHNE</span>
             <span id="people-count" class="cat-count">1/8</span>
           </div>
           <div class="voice-channel-block">
             <div class="channel-item voice-active">
               <span class="ch-vol">🔊</span>
-              <span>Genel Ses &amp; İzleme</span>
+              <span>Canlı Sahne</span>
               <span id="sync-badge" class="sync-badge hidden">🎬 Sync</span>
             </div>
             <div id="sidebar-voice-members" class="sidebar-voice-members"></div>
@@ -141,12 +161,20 @@
           <!-- AYARLAR ÇEKMECESİ -->
           <div class="sidebar-settings">
             <button type="button" id="toggle-settings-btn" class="settings-toggle-btn">
-              <span>⚙️ Ses, Kamera &amp; Gürültü Ayarları</span>
+              <span>⚙️ Ses, Kamera &amp; Alan Ayarları</span>
               <span id="settings-chevron">▾</span>
             </button>
             <div id="settings-drawer" class="settings-drawer hidden">
+              <form id="server-name-form" class="setting-block hidden">
+                <label for="server-name-input">Kulüp Adı (Kurucu)</label>
+                <div class="setting-row">
+                  <input id="server-name-input" maxlength="32" placeholder="Ör. Gece Tayfası">
+                  <button type="submit" class="setting-action">Uygula</button>
+                </div>
+              </form>
+
               <form id="name-form" class="setting-block">
-                <label for="display-name">Kullanıcı Adı</label>
+                <label for="display-name">Görünen Adın</label>
                 <div class="setting-row">
                   <input id="display-name" maxlength="24" autocomplete="nickname" placeholder="Adını yaz">
                   <button type="submit" class="setting-action">Kaydet</button>
@@ -194,15 +222,15 @@
           </div>
         </div>
 
-        <!-- DISCORD ALT KULLANICI DOCK'U (USER VOICE DOCK) -->
+        <!-- ALT KULLANICI SES DOCK'U -->
         <div class="user-dock">
           <div class="dock-connection">
             <div class="dock-conn-status">
               <span class="live-dot"></span>
               <span id="connection-status">Ses Bağlandı</span>
             </div>
-            <button id="leave-room" class="dock-disconnect-btn" type="button" title="Ses Kanalından Ayrıl">
-              📞×
+            <button id="leave-room" class="dock-disconnect-btn" type="button" title="Alandan Ayrıl">
+              Çıkış ×
             </button>
           </div>
           <div class="dock-profile-row">
@@ -217,7 +245,7 @@
               <button id="mic-toggle" class="dock-btn muted" type="button" disabled title="Mikrofonu Aç/Kapat (M)">
                 🎙️
               </button>
-              <button id="deafen-toggle" class="dock-btn" type="button" title="Sağırlaştır (Tüm Sesleri Kapat)">
+              <button id="deafen-toggle" class="dock-btn" type="button" title="Tüm Sesleri Sustur (Sağırlaştır)">
                 🎧
               </button>
               <button id="cam-toggle" class="dock-btn cam-btn off" type="button" title="Kamerayı Aç/Kapat">
@@ -231,28 +259,43 @@
         </div>
       </aside>
 
-      <!-- 3. ORTA SAHNE (SES & VIDEO STAGE) -->
+      <!-- 3. ORTA SAHNE (CANLI SAHNE & TEPKİLER) -->
       <div class="stage-area">
         <header class="stage-topbar">
           <div class="stage-title">
             <span class="stage-icon">🔊</span>
-            <span>Genel Ses &amp; İzleme Sahnesi</span>
+            <span>Canlı Sahne</span>
+            <span class="stage-sub-pill" id="stage-live-badge">HD Ses + Video</span>
           </div>
-          <div class="stage-hints">
-            <span class="hint-pill">Kısayol: <b>M</b> Mikrofon</span>
+          <div class="stage-actions-right">
+            <div class="quick-reactions" aria-label="Hızlı Sahne Tepkileri">
+              <button type="button" class="react-btn" data-emoji="🔥" title="Ateş">🔥</button>
+              <button type="button" class="react-btn" data-emoji="😂" title="Kahkaha">😂</button>
+              <button type="button" class="react-btn" data-emoji="🍿" title="Patlamış Mısır">🍿</button>
+              <button type="button" class="react-btn" data-emoji="👏" title="Alkış">👏</button>
+              <button type="button" class="react-btn" data-emoji="❤️" title="Kalp">❤️</button>
+            </div>
+            <span class="hint-pill"><b>M</b> Mikrofon</span>
             <button id="retry-mic" class="retry-mic hidden" type="button">Mikrofon İznini Dene</button>
           </div>
         </header>
 
         <div id="room-error" class="stage-banner-error" aria-live="polite"></div>
 
+        <!-- Ekranda Uçan Canlı Tepkiler Katmanı -->
+        <div id="reaction-overlay" class="reaction-overlay" aria-hidden="true"></div>
+
         <div class="stage-content">
           <!-- Kamera & Ekran Paylaşımı Izgarası -->
           <div id="camera-grid" class="camera-grid hidden" aria-label="Kamera ve ekran paylaşımları"></div>
 
-          <!-- Katılımcı Kartları (Voice Grid) -->
+          <!-- Katılımcı Kartları -->
           <div id="people" class="people">
             <div class="person-card self-card is-muted">
+              <div class="card-top-badges">
+                <span class="card-role-pill self-role">Sen</span>
+                <span class="card-mood-pill" id="self-mood-badge">🟢 Müsait</span>
+              </div>
               <div class="avatar self-avatar">S<span class="mute-badge" title="Mikrofon kapalı">🔇</span></div>
               <span class="person-name">Sen</span>
               <span class="person-state">Mikrofon hazırlanıyor</span>
@@ -266,7 +309,7 @@
         </div>
       </div>
 
-      <!-- 4. SAĞ METİN KANALI PANELİ (DISCORD TEXT CHAT) -->
+      <!-- 4. SAĞ SOHBET KANALI PANELİ -->
       <aside class="chat-sidebar">
         <header class="chat-topbar">
           <span class="ch-hash">#</span>
@@ -274,8 +317,15 @@
           <span class="chat-topic" id="active-channel-topic">Sohbet &amp; bildirimler</span>
         </header>
         <div id="chat-messages" class="chat-messages" aria-live="polite"></div>
+        <div class="chat-quick-bar">
+          <button type="button" class="chat-emoji-btn" data-insert="🔥">🔥</button>
+          <button type="button" class="chat-emoji-btn" data-insert="😂">😂</button>
+          <button type="button" class="chat-emoji-btn" data-insert="🍿">🍿</button>
+          <button type="button" class="chat-emoji-btn" data-insert="👍">👍</button>
+          <button type="button" class="chat-emoji-btn" data-insert="🎉">🎉</button>
+        </div>
         <form id="chat-form" class="chat-form">
-          <input id="chat-input" maxlength="280" placeholder="#genel kanalına mesaj gönder…" autocomplete="off">
+          <input id="chat-input" maxlength="280" placeholder="#genel kanalına yaz…" autocomplete="off">
           <button type="submit">Gönder</button>
         </form>
       </aside>
